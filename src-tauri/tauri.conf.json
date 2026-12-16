@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "SiliconArchitect",
+  "productName": "ChipForge-Lab",
   "version": "0.1.0",
-  "identifier": "com.silicon.architect",
+  "identifier": "com.ChipForge-Lab",
   "build": {
     "beforeDevCommand": "",
     "beforeBuildCommand": "",
@@ -11,7 +11,7 @@
   "app": {
     "windows": [
       {
-        "title": "Silicon & Board Architect",
+        "title": "ChipForge-Lab",
         "width": 1920,
         "height": 1080,
         "resizable": true,
