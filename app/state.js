@@ -1,0 +1,446 @@
+/* === СПРАВОЧНИКИ И ИНЖЕНЕРНЫЕ КОНСТАНТЫ === */
+
+const NODES = {
+  2:  { name: '2 нм (GAAFET)', density: 1.55, pwrMult: 0.68, freqBonus: 1.12, defectRate: 0.0022 },
+  3:  { name: '3 нм (FinFET)', density: 1.35, pwrMult: 0.78, freqBonus: 1.07, defectRate: 0.0016 },
+  4:  { name: '4 нм (Enhanced)', density: 1.18, pwrMult: 0.88, freqBonus: 1.03, defectRate: 0.0012 },
+  5:  { name: '5 нм (Standard)', density: 1.00, pwrMult: 1.00, freqBonus: 1.00, defectRate: 0.0009 },
+  6:  { name: '6 нм (Value)',    density: 0.88, pwrMult: 1.12, freqBonus: 0.96, defectRate: 0.0007 },
+  10: { name: '10 нм / Intel 7', density: 0.65, pwrMult: 1.32, freqBonus: 0.90, defectRate: 0.0005 },
+  14: { name: '14 нм (Legacy)',  density: 0.48, pwrMult: 1.55, freqBonus: 0.82, defectRate: 0.0004 }
+};
+
+const BLOCK_DEFS = {
+  pcore: { name: 'P-ядро',      w: 2, h: 2, cls: 'b-pcore', desc: 'Мощное производительное ядро' },
+  ecore: { name: 'E-ядро',      w: 1, h: 1, cls: 'b-ecore', desc: 'Энергоэффективное компактное ядро' },
+  gpu:   { name: 'GPU-блок',    w: 2, h: 3, cls: 'b-gpu',   desc: 'Шейдерный кластер (масштабируемый)' },
+  rt:    { name: 'RT-ядра',     w: 1, h: 2, cls: 'b-rt',    desc: 'Аппаратная трассировка лучей' },
+  npu:   { name: 'Тензор / NPU',w: 1, h: 2, cls: 'b-npu',   desc: 'DLSS / Апскейлинг и ИИ-ускорение' },
+  l3:    { name: 'Кэш L3',      w: 2, h: 1, cls: 'b-l3',    desc: 'Общий кэш (поддержка 3D V-Cache)' },
+  mem:   { name: 'Память PHY',  w: 1, h: 2, cls: 'b-mem',   desc: 'Контроллер памяти (64-bit на клетку)' },
+  io:    { name: 'I/O PCIe',    w: 1, h: 2, cls: 'b-io',    desc: 'Линии PCIe / Interconnect (x8 на клетку)' },
+  tsv:   { name: 'Мост TSV',    w: 1, h: 1, cls: 'b-tsv',   desc: 'Вертикальный теплоотвод сквозь кремний' }
+};
+
+const INTERCONNECTS = {
+  mono:  { name: 'Монолит (Единый кристалл)', lat: 2,  pwr: 0.5, bw: 800 },
+  emib:  { name: 'Кремниевые мосты (EMIB)',   lat: 6,  pwr: 3.5, bw: 520 },
+  cowos: { name: 'Интерпозер (CoWoS / 2.5D)', lat: 5,  pwr: 5.0, bw: 950 },
+  org:   { name: 'Органика (MCM / Infinity)', lat: 14, pwr: 8.5, bw: 260 }
+};
+
+const MEM_TYPES = {
+  ddr5:    { name: 'DDR5-6400',    bwPer64: 51.2,  lat: 68, pwr: 3.2, gpuOnly: false },
+  lpddr5x: { name: 'LPDDR5X-8533', bwPer64: 68.2,  lat: 62, pwr: 2.1, gpuOnly: false },
+  gddr6:   { name: 'GDDR6 (20Gbps)',bwPer64: 160.0, lat: 76, pwr: 4.2, gpuOnly: true },
+  gddr6x:  { name: 'GDDR6X (23Gbps)',bwPer64:184.0, lat: 78, pwr: 5.4, gpuOnly: true },
+  gddr7:   { name: 'GDDR7 (32Gbps)',bwPer64: 256.0, lat: 72, pwr: 4.5, gpuOnly: true },
+  hbm3e:   { name: 'HBM3e Стек',   bwPer64: 64.0,  lat: 55, pwr: 2.8, gpuOnly: true }
+};
+
+const RAM_FORMS = {
+  dimm:   { name: 'DIMM Десктоп (133мм)',        w: 2, h: 24, latMod: 3.5,  bus: 64,   defGB: 16, gpu: false },
+  sodimm: { name: 'SO-DIMM Ноутбук (68мм)',      w: 2, h: 14, latMod: 1.5,  bus: 64,   defGB: 16, gpu: false },
+  lp_bga: { name: 'BGA Распайка LPDDR (10×15мм)',w: 2, h: 3,  latMod: -2.0, bus: 64,   defGB: 16, gpu: false },
+  g_bga:  { name: 'VRAM Банка GDDR (15×15мм)',   w: 3, h: 3,  latMod: 0,    bus: 32,   defGB: 4,  gpu: true },
+  hbm_st: { name: 'HBM3e Стек (15×20мм)',        w: 3, h: 4,  latMod: -4.0, bus: 1024, defGB: 16, gpu: true }
+};
+
+const TIM_DEFS = {
+  paste:   { name: 'Термопаста (8.5 Вт/мК)',   cond: 0.78, hotspotDelta: 6 },
+  ptm7950: { name: 'PTM7950 Фазовый переход',  cond: 0.96, hotspotDelta: 1 },
+  lm:      { name: 'Жидкий металл (73 Вт/мК)', cond: 1.08, hotspotDelta: 0 }
+};
+
+const PAD_DEFS = {
+  none:  { name: 'Нет (Воздушный зазор)',    drop: 1,  passiveEff: 0.10, ulCond: 0.45, ulDelta: 22 },
+  pad6:  { name: 'Термопрокладка (6 Вт/мК)', drop: 7,  passiveEff: 0.85, ulCond: 0.72, ulDelta: 9 },
+  pad12: { name: 'Термопрокладка (12 Вт/мК)',drop: 11, passiveEff: 1.10, ulCond: 0.85, ulDelta: 5 },
+  putty: { name: 'Жидкая прокладка (Laird)', drop: 14, passiveEff: 1.25, ulCond: 0.92, ulDelta: 3 }
+};
+const VRM_DEFS = {
+  drmos:  { name: 'DrMOS 90A (КПД 94%)',    maxA: 90, lossRate: 0.06, heatMult: 0.72, role: 'core', tag: 'DrMOS' },
+  mosfet: { name: 'MOSFET 50A (КПД 86%)',   maxA: 50, lossRate: 0.14, heatMult: 1.25, role: 'core', tag: 'MOSFET' },
+  memvrm: { name: 'Mem VRM (ОЗУ / VRAM)',   maxA: 40, lossRate: 0.08, heatMult: 0.85, role: 'mem',  tag: 'MemVRM' }
+};
+const SSD_FORMS = {
+  m2_2280: { name: 'M.2 NVMe 2280 (22×80 мм)', w: 4, h: 16 },
+  m2_2242: { name: 'M.2 NVMe 2242 (22×42 мм)', w: 4, h: 8 },
+  bga_ssd: { name: 'BGA SSD (15×15 мм)',       w: 3, h: 3 }
+};
+const WIFI_DEFS = {
+  wifi6e: { name: 'Wi-Fi 6E + BT 5.3 (2.4 Гбит/с)', pwr: 1.8, lanes: 1, speedGbps: 2.4, tag: 'Wi-Fi 6E' },
+  wifi7:  { name: 'Wi-Fi 7 + BT 5.4 (5.8 Гбит/с)',  pwr: 3.2, lanes: 1, speedGbps: 5.8, tag: 'Wi-Fi 7' },
+  wifi5g: { name: 'Wi-Fi 7 + 5G Модем (10 Гбит/с)',  pwr: 5.4, lanes: 2, speedGbps: 10.0, tag: 'WiFi7+5G' }
+};
+
+const WIFI_FORMS = {
+  m2_2230: { name: 'M.2 2230 Key-E (22×30 мм)', w: 4, h: 6 },
+  bga_rf:  { name: 'BGA Распайка RF (10×10 мм)', w: 2, h: 2 }
+};
+
+const PIPE_CAP = { 6: 35, 8: 55, 10: 82 };
+const PIPE_CELL_W = { 6: 1.2, 8: 1.6, 10: 2.0 };
+
+/* === НАЧАЛЬНОЕ СОСТОЯНИЕ СИМУЛЯТОРА === */
+
+const state = {
+  level: 1, // -1: СО, 0: Плата PCB, 1: Подложка сокета, 2: Внутри чиплета
+  workload: 'gaming',
+  boostEnabled: true,
+  heatmapMode: false,
+  zoom: 1.0,
+
+  vrmType: 'drmos',
+  ssdForm: 'm2_2280',
+  ssdCapGB: 1024,
+  ssdGen: 5,
+  wifiGen: 'wifi7',
+  wifiForm: 'm2_2230',
+
+  // Габариты платы PCB (1 клетка = 5 мм)
+  pcbW: 36,
+  pcbH: 28,
+  pcbTool: 'ram', // 'ram' | 'vrm' | 'socket' | 'shape'
+  pcbBrush: 2,
+  pcbMask: null,
+  ramForm: 'lp_bga',
+  pcbRot: false,
+  sysRamType: 'lpddr5x',
+  vramType: 'gddr7',
+
+  // Сокеты на плате (CPU + dGPU)
+  selectedSocketId: 's_cpu',
+  selectedChipletId: 'c_ccd0',
+  selectedBlockId: null,
+  activePaletteType: 'pcore',
+
+  sockets: [
+    {
+      id: 's_cpu',
+      name: 'CPU-SoC',
+      role: 'cpu',
+      x: 6,
+      y: 7,
+      subW: 10,
+      subH: 10,
+      interconnect: 'emib',
+      sockLimitEnabled: true,
+      sockPowerLimit: 65,
+      chiplets: [
+        {
+          id: 'c_ccd0',
+          name: 'CCD-0',
+          x: 1,
+          y: 1,
+          w: 8,
+          h: 5,
+          node: 3,
+          arch: 'x86',
+          plEnabled: false,
+          powerLimit: 65,
+          blocks: [
+            { id: 'b1', type: 'pcore', x: 0, y: 0, w: 2, h: 2, base: 3.8, boost: 5.4, uv: -40, l1: 96, l2: 2048 },
+            { id: 'b2', type: 'pcore', x: 2, y: 0, w: 2, h: 2, base: 3.8, boost: 5.4, uv: -40, l1: 96, l2: 2048 },
+            { id: 'b3', type: 'l3',    x: 4, y: 0, w: 2, h: 1, cap: 32, vcache: true },
+            { id: 'b4', type: 'tsv',   x: 6, y: 0, w: 1, h: 1 },
+            { id: 'b5', type: 'ecore', x: 7, y: 0, w: 1, h: 1, base: 2.6, boost: 4.1, uv: -30, l1: 64, l2: 1024 },
+            { id: 'b6', type: 'ecore', x: 7, y: 1, w: 1, h: 1, base: 2.6, boost: 4.1, uv: -30, l1: 64, l2: 1024 },
+            { id: 'b7', type: 'npu',   x: 4, y: 2, w: 2, h: 2 },
+            { id: 'b8', type: 'tsv',   x: 1, y: 2, w: 1, h: 1 }
+          ]
+        },
+        {
+          id: 'c_iod0',
+          name: 'IOD-0',
+          x: 1,
+          y: 7,
+          w: 8,
+          h: 2,
+          node: 4,
+          arch: 'x86',
+          plEnabled: false,
+          powerLimit: 35,
+          blocks: [
+            { id: 'bi1', type: 'mem', x: 0, y: 0, w: 2, h: 2 },
+            { id: 'bi2', type: 'io',  x: 6, y: 0, w: 2, h: 2 }
+          ]
+        }
+      ]
+    },
+    {
+      id: 's_gpu',
+      name: 'dGPU-AD',
+      role: 'gpu',
+      x: 20,
+      y: 8,
+      subW: 8,
+      subH: 8,
+      interconnect: 'mono',
+      sockLimitEnabled: true,
+      sockPowerLimit: 85,
+      chiplets: [
+        {
+          id: 'c_gpu0',
+          name: 'GPU-Die',
+          x: 1,
+          y: 1,
+          w: 6,
+          h: 6,
+          node: 3,
+          arch: 'x86',
+          plEnabled: false,
+          powerLimit: 85,
+          blocks: [
+            { id: 'bg1', type: 'gpu', x: 1, y: 1, w: 4, h: 3, base: 1900, boost: 2750, uv: -35, l1: 128, l2: 4096 },
+            { id: 'bg2', type: 'l3',  x: 0, y: 1, w: 1, h: 3, cap: 32, vcache: false },
+            { id: 'bg3', type: 'l3',  x: 5, y: 1, w: 1, h: 3, cap: 32, vcache: false },
+            { id: 'bg4', type: 'rt',  x: 1, y: 4, w: 2, h: 2 },
+            { id: 'bg5', type: 'npu', x: 3, y: 4, w: 2, h: 2 },
+            { id: 'bg6', type: 'tsv', x: 0, y: 0, w: 1, h: 1 },
+            { id: 'bg7', type: 'tsv', x: 5, y: 0, w: 1, h: 1 }
+          ]
+        }
+      ]
+    }
+  ],
+
+  // Модули ОЗУ и банки VRAM на плате
+  ramChips: [
+    { id: 'm1', x: 7,  y: 3,  w: 2, h: 3, form: 'lp_bga', capGB: 16, memKey: 'lpddr5x' },
+    { id: 'm2', x: 11, y: 3,  w: 2, h: 3, form: 'lp_bga', capGB: 16, memKey: 'lpddr5x' },
+    { id: 'm3', x: 20, y: 4,  w: 3, h: 3, form: 'g_bga',  capGB: 4,  memKey: 'gddr7' },
+    { id: 'm4', x: 25, y: 4,  w: 3, h: 3, form: 'g_bga',  capGB: 4,  memKey: 'gddr7' },
+    { id: 'm5', x: 29, y: 8,  w: 3, h: 3, form: 'g_bga',  capGB: 4,  memKey: 'gddr7' },
+    { id: 'm6', x: 29, y: 13, w: 3, h: 3, form: 'g_bga',  capGB: 4,  memKey: 'gddr7' }
+  ],
+
+  // Цепи питания VRM (2x2 клетки)
+  vrmBlocks: [
+    { id: 'v1', x: 3,  y: 7 },
+    { id: 'v2', x: 3,  y: 10 },
+    { id: 'v3', x: 3,  y: 13 },
+    { id: 'v4', x: 17, y: 8 },
+    { id: 'v5', x: 17, y: 11 },
+    { id: 'v6', x: 17, y: 14 }
+  ],
+  // Дроссели VRM (1x2 клетки)
+  chokes: [
+    { id: 'ch1', x: 5, y: 7 },
+    { id: 'ch2', x: 5, y: 10 },
+    { id: 'ch3', x: 5, y: 13 },
+    { id: 'ch4', x: 16, y: 8 },
+    { id: 'ch5', x: 16, y: 11 }
+  ],
+
+  // Накопители SSD NVMe
+  ssds: [
+    { id: 'ssd1', x: 14, y: 21, w: 16, h: 4, form: 'm2_2280', capGB: 2048, gen: 5 }
+  ],
+  // Беспроводные модули Wi-Fi / BT
+  wifis: [
+    { id: 'wf1', x: 3, y: 19, w: 4, h: 6, form: 'm2_2230', gen: 'wifi7' }
+  ],
+
+  // Слой системы охлаждения (Уровень -1, смещение относительно платы = coolMargin)
+  coolMargin: 6,
+  coolTool: 'plate', // 'plate' | 'pipe' | 'rad' | 'fan' | 'spreader' | 'duct'
+  coolRot: false,
+
+  plateW: 10, plateH: 10, plateTim: 'ptm7950',
+  pipeDia: 8, activePipePts: [],
+  radW: 14, radH: 3, radMat: 'copper', radFpi: 18,
+  fanSize: 8, fanRpm: 65, fanType: 'blower', fanDir: 'up', fanDir2: 'none', fanNozzle: 2,
+  fanCurveEnabled: true,
+  fanCurveMinT: 45,
+  fanCurveMaxT: 85,
+  fanCurveMinPct: 30,
+  fanCurveMaxPct: 100,
+  spreaderW: 6, spreaderH: 8, spreaderMat: 'copper', spreaderPad: 'pad12',
+  ductW: 6, ductH: 4,
+
+  coolPlates: [
+    { id: 'cp_cpu', x: 12, y: 13, w: 10, h: 10, tim: 'ptm7950' },
+    { id: 'cp_gpu', x: 26, y: 14, w: 8,  h: 8,  tim: 'ptm7950' }
+  ],
+  coolSpreaders: [
+    { id: 'sp_vrm1', x: 9,  y: 13, w: 3, h: 9,  mat: 'copper', pad: 'pad12' },
+    { id: 'sp_vrm2', x: 22, y: 14, w: 4, h: 8,  mat: 'copper', pad: 'pad12' },
+    { id: 'sp_vram', x: 34, y: 14, w: 4, h: 9,  mat: 'copper', pad: 'pad12' }
+  ],
+  coolPipes: [
+    { id: 'hp1', dia: 8,  pts: [{ x: 16, y: 17 }, { x: 16, y: 3 }, { x: 26, y: 3 }] },
+    { id: 'hp2', dia: 10, pts: [{ x: 30, y: 18 }, { x: 23, y: 18 }, { x: 18, y: 18 }, { x: 18, y: 4 }, { x: 28, y: 4 }] }
+  ],
+  coolRads: [
+    { id: 'rad1', x: 15, y: 2, w: 16, h: 3, mat: 'copper', fpi: 18 }
+  ],
+  coolFans: [
+    { id: 'fan1', x: 19, y: 7, w: 8, h: 8, rpmPct: 65, ftype: 'blower', dir: 'up', dir2: 'none', nozzle: 2 }
+  ],
+  coolDucts: []
+};
+
+/* === ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ === */
+
+function el(tag, cls, text) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined && text !== null) node.textContent = text;
+  return node;
+}
+
+function getProp(obj, key) {
+  return obj && Object.prototype.hasOwnProperty.call(obj, key) ? obj[key] : undefined;
+}
+
+function rectsOverlap(a, b) {
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+function getActiveSocket() {
+let s = state.sockets.find(x => x.id === state.selectedSocketId);
+if (!s && state.sockets.length > 0) {
+s = state.sockets[0];
+state.selectedSocketId = s.id;
+}
+return s;
+}
+function getActiveChiplet() {
+const s = getActiveSocket();
+if (!s) return null;
+let c = s.chiplets.find(x => x.id === state.selectedChipletId);
+if (!c && s.chiplets.length > 0) {
+c = s.chiplets[0];
+state.selectedChipletId = c.id;
+}
+return c;
+}
+function addSlider(parent, label, min, max, step, val, onChange) {
+const wrap = el('div', 'slider-wrap');
+const hdr = el('div', 'slider-hdr');
+const valTag = el('b', '', String(val));
+hdr.append(el('span', '', label), valTag);
+const inp = el('input');
+inp.type = 'range';
+inp.min = min;
+inp.max = max;
+inp.step = step;
+inp.value = val;
+inp.oninput = () => {
+const num = parseFloat(inp.value);
+valTag.textContent = String(num);
+onChange(num);
+};
+wrap.append(hdr, inp);
+parent.append(wrap);
+}
+function addSelect(parent, label, options, currentVal, onChange) {
+const wrap = el('div', 'slider-wrap');
+if (label) wrap.append(el('div', 'slider-hdr', label));
+const sel = el('select');
+options.forEach(o => {
+const opt = el('option', '', o.t);
+opt.value = o.v;
+if (String(o.v) === String(currentVal)) opt.selected = true;
+sel.append(opt);
+});
+sel.onchange = () => onChange(sel.value);
+wrap.append(sel);
+parent.append(wrap);
+}
+/* === СОХРАНЕНИЕ И ЗАГРУЗКА JSON === */
+
+function exportProjectJson() {
+  try {
+    const cleanState = Object.assign({}, state);
+    delete cleanState.activePipePts;
+    const data = JSON.stringify(cleanState, null, 2);
+    const blob = new Blob([data], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'silicon_project_' + Date.now() + '.json';
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+
+    setTimeout(() => {
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }, 250);
+
+    // Дополнительно сохраняем в резервный слот браузера/приложения
+    try { localStorage.setItem('silicon_autosave_slot', data); } catch (_) {}
+  } catch (err) {
+    alert('Не удалось сохранить файл: ' + err.message);
+  }
+}
+
+function applyLoadedState(loaded) {
+  if (!loaded || typeof loaded !== 'object') return;
+  Object.assign(state, loaded);
+  if (!state.coolDucts) state.coolDucts = Array.of();
+  if (!state.coolSpreaders) state.coolSpreaders = Array.of();
+  if (!state.coolPlates) state.coolPlates = Array.of();
+  if (!state.coolPipes) state.coolPipes = Array.of();
+  if (!state.coolRads) state.coolRads = Array.of();
+  if (!state.coolFans) state.coolFans = Array.of();
+  if (!state.chokes) state.chokes = Array.of();
+  if (!state.ssds) state.ssds = Array.of();
+  if (!state.wifis) state.wifis = Array.of();
+  state.activePipePts = Array.of();
+  if (typeof ensurePcbMask === 'function') ensurePcbMask();
+  if (typeof render === 'function') render();
+}
+
+function importProjectJson(file) {
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = e => {
+    try {
+      const loaded = JSON.parse(e.target.result);
+      applyLoadedState(loaded);
+    } catch (err) {
+      alert('Ошибка чтения JSON-файла проекта: ' + err.message);
+    }
+  };
+  reader.readAsText(file);
+}
+
+/* === ПРОИЗВОЛЬНАЯ ФОРМА ПЛАТЫ (МАСКА ТЕКСТОЛИТА) === */
+
+function ensurePcbMask() {
+  if (!state.pcbMask || state.pcbMask.length !== state.pcbH || (state.pcbMask[0] && state.pcbMask[0].length !== state.pcbW)) {
+    const old = state.pcbMask;
+    state.pcbMask = Array.from({ length: state.pcbH }, (_, y) =>
+      Array.from({ length: state.pcbW }, (_, x) => (old && old[y] && old[y][x] !== undefined) ? old[y][x] : 1)
+    );
+  }
+}
+
+function isPcbRectValid(rx, ry, rw, rh) {
+  ensurePcbMask();
+  if (rx < 0 || ry < 0 || rx + rw > state.pcbW || ry + rh > state.pcbH) return false;
+  for (let y = ry; y < ry + rh; y++) {
+    for (let x = rx; x < rx + rw; x++) {
+      if (!state.pcbMask[y][x]) return false;
+    }
+  }
+  return true;
+}
+
+function paintPcbShape(cx, cy, val) {
+  ensurePcbMask();
+  const r = Math.floor((state.pcbBrush || 2) / 2);
+  const startX = Math.max(0, cx - r);
+  const endX = Math.min(state.pcbW - 1, cx + (state.pcbBrush - 1 - r));
+  const startY = Math.max(0, cy - r);
+  const endY = Math.min(state.pcbH - 1, cy + (state.pcbBrush - 1 - r));
+  for (let y = startY; y <= endY; y++) {
+    for (let x = startX; x <= endX; x++) {
+      state.pcbMask[y][x] = val;
+    }
+  }
+}

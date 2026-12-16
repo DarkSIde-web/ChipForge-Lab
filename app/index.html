@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Silicon &amp; Board Architect</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="toolbar">
+    <div class="nav-levels">
+      <button id="btnLvlCool" class="lvl-btn" data-lvl="-1">❄ СО (Ур. -1)</button>
+      <button id="btnLvlPcb" class="lvl-btn" data-lvl="0">⊞ Плата PCB (Ур. 0)</button>
+      <button id="btnLvlSub" class="lvl-btn active" data-lvl="1">▣ Подложка (Ур. 1)</button>
+      <button id="btnLvlDie" class="lvl-btn" data-lvl="2">◈ Кристалл (Ур. 2)</button>
+    </div>
+
+    <div class="sep"></div>
+
+    <select id="workloadSel" title="Режим нагрузки системы">
+      <option value="idle">Нагрузка: Простой (Idle)</option>
+      <option value="gaming" selected>Нагрузка: Игры / Малопоток</option>
+      <option value="allcore">Нагрузка: 100% Многопоток / Рендер</option>
+    </select>
+
+    <button id="btnBoost" class="primary">Turbo / Boost: ВКЛ</button>
+    <button id="btnHeatmap">Тепловизор: ВЫКЛ</button>
+
+    <div class="sep"></div>
+
+    <div class="zoom-box">
+      <button id="btnZoomOut" title="Уменьшить">−</button>
+      <span id="zoomLabel" title="Сбросить масштаб на 100%">100%</span>
+      <button id="btnZoomIn" title="Увеличить">+</button>
+    </div>
+
+    <div class="sep"></div>
+
+    <span id="topCoolBadge" class="top-badge">Отвод СО: 120 Вт</span>
+
+    <div class="spacer"></div>
+
+    <button id="btnBenchOpen" class="btn-bench">▶ Бенчмарк (CPU + GPU)</button>
+    <button id="btnSaveJson">Сохранить JSON</button>
+    <button id="btnLoadJson">Загрузить JSON</button>
+    <input type="file" id="fileInputJson" accept=".json" style="display:none">
+  </header>
+
+  <main class="workspace">
+    <aside id="leftPanel" class="side-panel"></aside>
+
+    <section class="center-area">
+      <div class="sub-bar">
+        <span id="levelInfo">Уровень 1 • Подложка</span>
+        <span id="hintInfo" class="muted">ЛКМ: выбрать • Двойной клик: внутрь</span>
+      </div>
+      <div id="boardWrap" class="board-wrap"></div>
+    </section>
+
+    <aside id="rightPanel" class="side-panel"></aside>
+  </main>
+
+  <footer id="bottomBar" class="bottom-bar"></footer>
+
+   <!-- Модальное окно комплексного и ИИ-бенчмарка -->
+  <div id="benchModal" class="modal-backdrop" style="display:none;">
+    <div class="modal-card">
+      <div class="modal-hdr">
+        <span>Инженерный тестовый пакет (CPU / GPU / NPU)</span>
+        <button id="btnBenchClose">✕</button>
+      </div>
+      <div id="benchBanner" class="bench-banner">
+        Готов к запуску тестирования
+      </div>
+      <div class="bench-metrics">
+        <div class="metric-card"><small id="bmFpsLbl">FPS / Скорость</small><b id="bmFps">—</b></div>
+        <div class="metric-card"><small>Темп. CPU / GPU</small><b id="bmCpuT">—</b></div>
+        <div class="metric-card"><small>Обороты / Шум СО</small><b id="bmNoise">—</b></div>
+        <div class="metric-card"><small>Мощность / VRM</small><b id="bmPwr">—</b></div>
+      </div>
+      <canvas id="benchCanvas" width="580" height="175"></canvas>
+      <div id="benchReport" class="bench-report" style="display:none;"></div>
+      <div class="bench-controls">
+        <select id="benchModeSel" title="Тип тестового пакета">
+          <option value="suite" selected>Тест: 3 Этапа (CPU + GPU)</option>
+          <option value="ai_llm">Тест ИИ: LLM Токены/сек (NPU)</option>
+        </select>
+        <select id="benchResSel" title="Разрешение или размер модели LLM">
+          <option value="1.0">1080p FullHD / LLM 8B</option>
+          <option value="0.65">1440p QHD / LLM 32B</option>
+          <option value="0.38">4K Ultra / LLM 70B</option>
+        </select>
+        <select id="benchDurSel" title="Длительность прогрева">
+          <option value="12" selected>12 сек (Быстрый)</option>
+          <option value="30">30 сек (Прогрев СО)</option>
+          <option value="60">60 сек (Стресс-тест)</option>
+        </select>
+        <label class="chk-label">
+          <input type="checkbox" id="benchRtChk" checked>
+          RT + DLSS
+        </label>
+        <button id="btnBenchRun" class="primary">Запустить тест</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Подключаем чистые модули строго по порядку зависимостей -->
+  <script src="state.js"></script>
+  <script src="physics.js"></script>
+  <script src="render.js"></script>
+  <script src="benchmark.js"></script>
+</body>
+</html>
