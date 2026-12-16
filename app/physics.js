@@ -258,23 +258,25 @@ function evaluateCoolingSystem(aero) {
     radOutputs.push({ id: rad.id, watts, airflow: +rawAir.toFixed(2) });
   });
 
-  // Пассивный отвод медных пяток и пластин ультрабука
-  const passivePlateW = plates.reduce((acc, pl) => acc + Math.round((pl.w * pl.h) * 0.14), 0);
-  const passiveSpreaderW = spreaders.reduce((acc, sp) => {
+  // Пассивный отвод гладких пяток и пластин без обдува (только для ультрабуков до ~25 Вт)
+  const passivePlateW = Math.min(14, plates.reduce((acc, pl) => acc + Math.round((pl.w * pl.h) * 0.035), 0));
+  const passiveSpreaderW = Math.min(18, spreaders.reduce((acc, sp) => {
     const matMult = sp.mat === 'copper' ? 1.35 : 1.0;
     const pDef = getProp(PAD_DEFS, sp.pad) || PAD_DEFS.pad6;
-    return acc + Math.round((sp.w * sp.h) * 0.24 * matMult * pDef.passiveEff);
-  }, 0);
+    return acc + Math.round((sp.w * sp.h) * 0.055 * matMult * pDef.passiveEff);
+  }, 0));
 
+  const effectivePipeTransferW = Math.min(totalConnectedW, totalRadWatts);
   const effectiveCoolingW = Math.max(
-    12,
-    Math.min(totalRadWatts + passivePlateW, totalConnectedW + passivePlateW) + passiveSpreaderW
+    8,
+    effectivePipeTransferW + passivePlateW + passiveSpreaderW
   );
+
 
   return {
     effectiveCoolingW,
     totalRadWatts,
-    connectedPipeWatts: totalConnectedW,
+    connectedPipeWatts: effectivePipeTransferW,
     activePipesCount,
     radOutputs,
     pipeStats,
@@ -451,7 +453,10 @@ if (br.freq) br.freq = +(br.freq * fScale).toFixed(2);
 });
 }
 // Шаг Б: Поштучный локальный тепловой баланс каждого блока внутри чиплетов
-const overloadShift = Math.max(0, (sockRawPwr - effCoolW * 0.65) * 0.22);
+  const sockCoolShare = effCoolW * (state.sockets.length > 1 ? 0.5 : 1.0);
+  const sysDeficit = Math.max(0, sockRawPwr - sockCoolShare);
+  const overloadShift = sysDeficit * 0.85;
+
 chiplets.forEach(c => {
 const cst = chipletStats.get(c.id);
 if (!cst) return;
@@ -1004,6 +1009,7 @@ ssdDetails,
 totalSsdGB,
 maxSsdTemp,
 usedPcieLanes,
+totalPcieLanes,
 wifiDetails,
 totalNoiseDb: aero.totalNoiseDb,
 coolingPerf,

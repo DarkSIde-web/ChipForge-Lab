@@ -40,6 +40,11 @@
 
   // Горячие клавиши
   window.addEventListener('keydown', e => {
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
+      e.preventDefault();
+      duplicateSelected();
+      return;
+    }
     if (document.activeElement && (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'SELECT')) return;
     const k = e.key.toLowerCase();
 

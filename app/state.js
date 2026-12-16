@@ -108,11 +108,15 @@ const state = {
   pcbRot: false,
   sysRamType: 'lpddr5x',
   vramType: 'gddr7',
+  sysRamCapGB: 16,
+  vramCapGB: 4,
 
   // Сокеты на плате (CPU + dGPU)
   selectedSocketId: 's_cpu',
   selectedChipletId: 'c_ccd0',
   selectedBlockId: null,
+  selectedPcbItem: null,  // { kind: 'ram'|'vrm'|'choke'|'ssd'|'wifi', id: '...' }
+  selectedCoolItem: null, // { kind: 'plate'|'spreader'|'pipe'|'rad'|'fan'|'duct', id: '...' }
   activePaletteType: 'pcore',
 
   sockets: [
@@ -442,5 +446,160 @@ function paintPcbShape(cx, cy, val) {
     for (let x = startX; x <= endX; x++) {
       state.pcbMask[y][x] = val;
     }
+  }
+}
+/* === УНИВЕРСАЛЬНОЕ ДУБЛИРОВАНИЕ ВЫБРАННОГО ЭЛЕМЕНТА (CTRL + D) === */
+
+function findFreeSpot(w, h, maxW, maxH, startX, startY, isBlockedFn) {
+  const tryOrder = Array.of({ x: startX + w, y: startY }, { x: startX, y: startY + h }, { x: startX + 2, y: startY + 2 });
+  for (let i = 0; i < tryOrder.length; i++) {
+    const p = tryOrder[i];
+    if (p.x >= 0 && p.y >= 0 && p.x + w <= maxW && p.y + h <= maxH && !isBlockedFn(p.x, p.y)) return p;
+  }
+  for (let y = 0; y <= maxH - h; y++) {
+    for (let x = 0; x <= maxW - w; x++) {
+      if (!isBlockedFn(x, y)) return { x, y };
+    }
+  }
+  return null;
+}
+
+function duplicateSelected() {
+  if (state.level === 2) {
+    const c = getActiveChiplet();
+    const b = c ? c.blocks.find(x => x.id === state.selectedBlockId) : null;
+    if (!c || !b) return;
+    const spot = findFreeSpot(b.w, b.h, c.w, c.h, b.x, b.y, (nx, ny) =>
+      c.blocks.some(o => rectsOverlap({ x: nx, y: ny, w: b.w, h: b.h }, o))
+    );
+    if (!spot) { alert('На кристалле нет свободного места для копии.'); return; }
+    const copy = Object.assign({}, b, { id: 'b' + Date.now(), x: spot.x, y: spot.y });
+    c.blocks.push(copy);
+    state.selectedBlockId = copy.id;
+    render();
+    return;
+  }
+
+  if (state.level === 1) {
+    const s = getActiveSocket();
+    const c = getActiveChiplet();
+    if (!s || !c) return;
+    const spot = findFreeSpot(c.w, c.h, s.subW, s.subH, c.x, c.y, (nx, ny) =>
+      s.chiplets.some(o => rectsOverlap({ x: nx, y: ny, w: c.w, h: c.h }, o))
+    );
+    if (!spot) { alert('На подложке нет свободного места для копии чиплета.'); return; }
+    const copy = JSON.parse(JSON.stringify(c));
+    copy.id = 'c' + Date.now();
+    copy.name = c.name + '-2';
+    copy.x = spot.x;
+    copy.y = spot.y;
+    copy.blocks.forEach((b, i) => { b.id = 'b' + Date.now() + '_' + i; });
+    s.chiplets.push(copy);
+    state.selectedChipletId = copy.id;
+    render();
+    return;
+  }
+
+  if (state.level === 0) {
+    const sel = state.selectedPcbItem;
+    const isPcbBlocked = (nx, ny, w, h) =>
+      !isPcbRectValid(nx, ny, w, h) ||
+      state.sockets.some(s => rectsOverlap({ x: nx, y: ny, w, h }, { x: s.x, y: s.y, w: s.subW, h: s.subH })) ||
+      state.ramChips.some(m => rectsOverlap({ x: nx, y: ny, w, h }, { x: m.x, y: m.y, w: m.w || 2, h: m.h || 2 })) ||
+      state.vrmBlocks.some(v => rectsOverlap({ x: nx, y: ny, w, h }, { x: v.x, y: v.y, w: 2, h: 2 })) ||
+      (state.chokes || Array.of()).some(c => rectsOverlap({ x: nx, y: ny, w, h }, { x: c.x, y: c.y, w: c.w || 1, h: c.h || 2 })) ||
+      (state.ssds || Array.of()).some(sd => rectsOverlap({ x: nx, y: ny, w, h }, { x: sd.x, y: sd.y, w: sd.w || 4, h: sd.h || 16 })) ||
+      (state.wifis || Array.of()).some(wf => rectsOverlap({ x: nx, y: ny, w, h }, { x: wf.x, y: wf.y, w: wf.w || 4, h: wf.h || 6 }));
+
+    if (sel && sel.kind === 'ram') {
+      const item = state.ramChips.find(x => x.id === sel.id);
+      if (!item) return;
+      const spot = findFreeSpot(item.w, item.h, state.pcbW, state.pcbH, item.x, item.y, (nx, ny) => isPcbBlocked(nx, ny, item.w, item.h));
+      if (!spot) return;
+      const copy = Object.assign({}, item, { id: 'm' + Date.now(), x: spot.x, y: spot.y });
+      state.ramChips.push(copy);
+      state.selectedPcbItem = { kind: 'ram', id: copy.id };
+    } else if (sel && sel.kind === 'vrm') {
+      const item = state.vrmBlocks.find(x => x.id === sel.id);
+      if (!item) return;
+      const spot = findFreeSpot(2, 2, state.pcbW, state.pcbH, item.x, item.y, (nx, ny) => isPcbBlocked(nx, ny, 2, 2));
+      if (!spot) return;
+      const copy = Object.assign({}, item, { id: 'v' + Date.now(), x: spot.x, y: spot.y });
+      state.vrmBlocks.push(copy);
+      state.selectedPcbItem = { kind: 'vrm', id: copy.id };
+    } else if (sel && sel.kind === 'choke') {
+      const item = (state.chokes || Array.of()).find(x => x.id === sel.id);
+      if (!item) return;
+      const w = item.w || 1, h = item.h || 2;
+      const spot = findFreeSpot(w, h, state.pcbW, state.pcbH, item.x, item.y, (nx, ny) => isPcbBlocked(nx, ny, w, h));
+      if (!spot) return;
+      const copy = Object.assign({}, item, { id: 'ch' + Date.now(), x: spot.x, y: spot.y });
+      state.chokes.push(copy);
+      state.selectedPcbItem = { kind: 'choke', id: copy.id };
+    } else if (sel && sel.kind === 'ssd') {
+      const item = (state.ssds || Array.of()).find(x => x.id === sel.id);
+      if (!item) return;
+      const spot = findFreeSpot(item.w, item.h, state.pcbW, state.pcbH, item.x, item.y, (nx, ny) => isPcbBlocked(nx, ny, item.w, item.h));
+      if (!spot) return;
+      const copy = Object.assign({}, item, { id: 'ssd' + Date.now(), x: spot.x, y: spot.y });
+      state.ssds.push(copy);
+      state.selectedPcbItem = { kind: 'ssd', id: copy.id };
+    } else if (sel && sel.kind === 'wifi') {
+      const item = (state.wifis || Array.of()).find(x => x.id === sel.id);
+      if (!item) return;
+      const spot = findFreeSpot(item.w, item.h, state.pcbW, state.pcbH, item.x, item.y, (nx, ny) => isPcbBlocked(nx, ny, item.w, item.h));
+      if (!spot) return;
+      const copy = Object.assign({}, item, { id: 'wf' + Date.now(), x: spot.x, y: spot.y });
+      state.wifis.push(copy);
+      state.selectedPcbItem = { kind: 'wifi', id: copy.id };
+    } else {
+      const s = getActiveSocket();
+      if (!s) return;
+      const spot = findFreeSpot(s.subW, s.subH, state.pcbW, state.pcbH, s.x, s.y, (nx, ny) => isPcbBlocked(nx, ny, s.subW, s.subH));
+      if (!spot) { alert('На плате нет места для копии сокета.'); return; }
+      const copy = JSON.parse(JSON.stringify(s));
+      copy.id = 's' + Date.now();
+      copy.name = s.name + '-2';
+      copy.x = spot.x;
+      copy.y = spot.y;
+      state.sockets.push(copy);
+      state.selectedSocketId = copy.id;
+    }
+    render();
+    return;
+  }
+
+  if (state.level === -1) {
+    const sel = state.selectedCoolItem;
+    if (!sel) return;
+    const m = state.coolMargin || 6;
+    const gridW = state.pcbW + m * 2, gridH = state.pcbH + m * 2;
+    const mapList = { plate: state.coolPlates, spreader: state.coolSpreaders, rad: state.coolRads, fan: state.coolFans, duct: state.coolDucts };
+
+    if (sel.kind === 'pipe') {
+      const hp = (state.coolPipes || Array.of()).find(x => x.id === sel.id);
+      if (!hp) return;
+      const newPts = hp.pts.map(pt => ({
+        x: Math.min(gridW - 1, pt.x + 2),
+        y: Math.min(gridH - 1, pt.y + 2)
+      }));
+      const copy = { id: 'hp' + Date.now(), dia: hp.dia, pts: newPts };
+      state.coolPipes.push(copy);
+      state.selectedCoolItem = { kind: 'pipe', id: copy.id };
+      render();
+      return;
+    }
+
+    const list = mapList[sel.kind];
+    const item = list ? list.find(x => x.id === sel.id) : null;
+    if (!item) return;
+    const copy = Object.assign({}, item, {
+      id: sel.kind + Date.now(),
+      x: Math.min(gridW - item.w, item.x + 2),
+      y: Math.min(gridH - item.h, item.y + 2)
+    });
+    list.push(copy);
+    state.selectedCoolItem = { kind: sel.kind, id: copy.id };
+    render();
   }
 }
