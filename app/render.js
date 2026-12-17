@@ -18,7 +18,16 @@ function finishActivePipe() {
   render();
 }
 
+let _rafPending = false;
 function render() {
+  if (_rafPending) return;
+  _rafPending = true;
+  requestAnimationFrame(() => {
+    _rafPending = false;
+    renderNow();
+  });
+}
+function renderNow() {
   if (state.fanCurveEnabled) simulate(); // 1-й проход: вычисляем новую температуру под текущей нагрузкой
   const sim = simulate();                // 2-й проход: ставим точные обороты по кривой, шум дБА и отвод СО
 
@@ -46,6 +55,11 @@ function render() {
   if (topCool && sim.coolingPerf) {
     const dbTxt = sim.totalNoiseDb > 0 ? (' • ' + sim.totalNoiseDb + ' дБА') : ' • 0 дБА (Пассив)';
     topCool.textContent = 'Отвод СО: ' + sim.coolingPerf.effectiveCoolingW + ' Вт' + dbTxt;
+  }
+    const btnAb = document.getElementById('btnAbPin');
+  if (btnAb) {
+    btnAb.textContent = state.abBaseline ? '⚖ База A зафиксирована (Сбросить)' : '⚖ Сравнить A/B';
+    btnAb.classList.toggle('primary', Boolean(state.abBaseline));
   }
   renderLeftPanel(sim);
   renderCenterBoard(sim);
@@ -969,140 +983,164 @@ const heatIn = (maxPipeT - 35) * Math.min(1.0, fillRatio * 1.1);
 return { id: rad.id, x: rad.x, y: rad.y, w: rad.w, h: rad.h, t: Math.min(94, Math.round(35 + heatIn / Math.sqrt(airFactor * 1.35))) };
 });
 const maxActiveRadT = radList.reduce((acc, r) => Math.max(acc, r.t), 35);
-for (let y = 0; y < gridH; y++) {
-for (let x = 0; x < gridW; x++) {
-const cell = el('div', 'cell');
-cell.style.width = px + 'px';
-cell.style.height = px + 'px';
-const onPcb = x >= m && x < m + state.pcbW && y >= m && y < m + state.pcbH && state.pcbMask[y - m][x - m] === 1;
-if (!state.heatmapMode) {
-cell.style.background = onPcb ? 'rgba(16, 185, 129, 0.07)' : 'rgba(255, 255, 255, 0.015)';
-} else {
-let tCell = 35;
-state.sockets.forEach(s => {
-const sr = sim.socketResults.get(s.id);
-s.chiplets.forEach(c => {
-const cst = sr && sr.chipletStats ? sr.chipletStats.get(c.id) : null;
-c.blocks.forEach(b => {
-const br = cst && cst.blocks ? cst.blocks.get(b.id) : null;
-if (!br || br.temp < 45) return;
-const bx = s.x + c.x + b.x + m, by = s.y + c.y + b.y + m;
-const dx = Math.max(0, Math.max(bx - (x + 0.5), (x + 0.5) - (bx + b.w)));
-const dy = Math.max(0, Math.max(by - (y + 0.5), (y + 0.5) - (by + b.h)));
-const sp = br.temp - Math.hypot(dx, dy) * 6.5;
-if (sp > tCell) tCell = sp;
-});
-});
-});
-sim.vrmDetails.forEach(vd => {
-const vx = vd.x + m, vy = vd.y + m;
-const dx = Math.max(0, Math.max(vx - (x + 0.5), (x + 0.5) - (vx + 2)));
-const dy = Math.max(0, Math.max(vy - (y + 0.5), (y + 0.5) - (vy + 2)));
-const sp = vd.temp - Math.hypot(dx, dy) * 7.0;
-if (sp > tCell) tCell = sp;
-});
-sim.traceDetails.forEach(td => {
-const rx = td.x + m, ry = td.y + m;
-const dx = Math.max(0, Math.max(rx - (x + 0.5), (x + 0.5) - (rx + td.w)));
-const dy = Math.max(0, Math.max(ry - (y + 0.5), (y + 0.5) - (ry + td.h)));
-const sp = td.rTemp - Math.hypot(dx, dy) * 7.5;
-if (sp > tCell) tCell = sp;
-});
-(sim.ssdDetails || Array.of()).forEach(sd => {
-const sx = sd.x + m, sy = sd.y + m;
-const dx = Math.max(0, Math.max(sx - (x + 0.5), (x + 0.5) - (sx + sd.w)));
-const dy = Math.max(0, Math.max(sy - (y + 0.5), (y + 0.5) - (sy + sd.h)));
-const sp = sd.temp - Math.hypot(dx, dy) * 7.5;
-if (sp > tCell) tCell = sp;
-});
-(sim.wifiDetails || Array.of()).forEach(wf => {
-const wx = wf.x + m, wy = wf.y + m;
-const dx = Math.max(0, Math.max(wx - (x + 0.5), (x + 0.5) - (wx + wf.w)));
-const dy = Math.max(0, Math.max(wy - (y + 0.5), (y + 0.5) - (wy + wf.h)));
-const sp = wf.temp - Math.hypot(dx, dy) * 8.0;
-if (sp > tCell) tCell = sp;
-});
-(sim.chokeDetails || Array.of()).forEach(cd => {
-const cx = cd.x + m, cy = cd.y + m;
-const dx = Math.max(0, Math.max(cx - (x + 0.5), (x + 0.5) - (cx + cd.w)));
-const dy = Math.max(0, Math.max(cy - (y + 0.5), (y + 0.5) - (cy + cd.h)));
-const sp = cd.temp - Math.hypot(dx, dy) * 7.5;
-if (sp > tCell) tCell = sp;
-});
-radList.forEach(r => {
-if (r.t <= 38) return;
-const dx = Math.max(0, Math.max(r.x - (x + 0.5), (x + 0.5) - (r.x + r.w)));
-const dy = Math.max(0, Math.max(r.y - (y + 0.5), (y + 0.5) - (r.y + r.h)));
-const sp = r.t - Math.hypot(dx, dy) * 5.2;
-if (sp > tCell) tCell = sp;
-});
-hotPipes.forEach(hp => {
-const st = perf.pipeStats.get(hp.id);
-const hotT = st.pipeHotTemp;
-const coldT = Math.max(38, hotT - 20);
-const pts = hp.pts || Array.of();
-for (let i = 1; i < pts.length; i++) {
-const x1 = pts[i - 1].x + 0.5, y1 = pts[i - 1].y + 0.5;
-const x2 = pts[i].x + 0.5, y2 = pts[i].y + 0.5;
-const l2 = (x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1) || 1;
-const proj = Math.max(0, Math.min(1, ((x + 0.5 - x1) * (x2 - x1) + (y + 0.5 - y1) * (y2 - y1)) / l2));
-const dist = Math.hypot((x + 0.5) - (x1 + proj * (x2 - x1)), (y + 0.5) - (y1 + proj * (y2 - y1)));
-if (dist < 3.2) {
-const pipeT = hotT - (hotT - coldT) * ((i - 1 + proj) / Math.max(1, pts.length - 1));
-const sp = pipeT - dist * 7.5;
-if (sp > tCell) tCell = sp;
-}
-}
-});
-const ac = sim.aero && sim.aero.airGrid && sim.aero.airGrid[y] ? sim.aero.airGrid[y][x] : null;
-if (ac && ac.speed > 0.08 && ac.isExhaust && maxActiveRadT > 40) {
-const realExTemp = Math.round(35 + (maxActiveRadT - 35) * Math.min(1, ac.speed * 0.95));
-const finalT = Math.max(tCell, realExTemp);
-cell.style.background = heatCol(finalT, Math.min(0.65, 0.25 + ac.speed * 0.35));
-cell.style.borderColor = heatCol(finalT, 0.4);
-cell.style.boxShadow = realExTemp > 42 ? ('inset 0 0 6px ' + heatCol(finalT, 0.5)) : 'none';
-} else if (ac && ac.speed > 0.1 && !ac.isExhaust && tCell < 42) {
-cell.style.background = 'rgba(56, 189, 248, ' + Math.min(0.42, 0.14 + ac.speed * 0.22) + ')';
-cell.style.borderColor = heatCol(35, 0.35);
-} else {
-cell.style.background = heatCol(tCell, 0.36);
-cell.style.borderColor = heatCol(tCell, 0.35);
-}
-}
-cell.oncontextmenu = e => {
-if (state.coolTool === 'pipe' && state.activePipePts.length > 0) {
-e.preventDefault();
-finishActivePipe();
-}
-};
-cell.onclick = () => {
-if (state.coolTool === 'plate' && x + state.plateW <= gridW && y + state.plateH <= gridH) {
-state.coolPlates.push({ id: 'cp' + Date.now(), x, y, w: state.plateW, h: state.plateH, tim: state.plateTim });
-render();
-} else if (state.coolTool === 'spreader' && x + state.spreaderW <= gridW && y + state.spreaderH <= gridH) {
-state.coolSpreaders.push({ id: 'sp' + Date.now(), x, y, w: state.spreaderW, h: state.spreaderH, mat: state.spreaderMat, pad: state.spreaderPad });
-render();
-} else if (state.coolTool === 'pipe') {
-state.activePipePts.push({ x, y });
-render();
-} else if (state.coolTool === 'rad' && x + state.radW <= gridW && y + state.radH <= gridH) {
-state.coolRads.push({ id: 'rad' + Date.now(), x, y, w: state.radW, h: state.radH, mat: state.radMat, fpi: state.radFpi });
-render();
-} else if (state.coolTool === 'fan' && x + state.fanSize <= gridW && y + state.fanSize <= gridH) {
-state.coolFans.push({
-id: 'fan' + Date.now(), x, y, w: state.fanSize, h: state.fanSize,
-rpmPct: state.fanRpm, ftype: state.fanType, dir: state.fanDir,
-dir2: state.fanDir2, nozzle: state.fanNozzle
-});
-render();
-} else if (state.coolTool === 'duct' && x + state.ductW <= gridW && y + state.ductH <= gridH) {
-state.coolDucts.push({ id: 'dct' + Date.now(), x, y, w: state.ductW, h: state.ductH });
-render();
-}
-};
-board.append(cell);
-}
-}
+// Быстрая отрисовка сетки, формы платы и тепловизора на одном <canvas>
+  const bgCanvas = el('canvas');
+  bgCanvas.width = gridW * step;
+  bgCanvas.height = gridH * step;
+  bgCanvas.style.cssText = 'grid-column: 1 / -1; grid-row: 1 / -1; display: block; cursor: crosshair;';
+
+  const ctx = bgCanvas.getContext('2d');
+
+  for (let y = 0; y < gridH; y++) {
+    for (let x = 0; x < gridW; x++) {
+      const onPcb = x >= m && x < m + state.pcbW && y >= m && y < m + state.pcbH && state.pcbMask[y - m][x - m] === 1;
+      const rx = x * step, ry = y * step, rw = px, rh = px;
+
+      if (!state.heatmapMode) {
+        ctx.fillStyle = onPcb ? 'rgba(16, 185, 129, 0.08)' : 'rgba(255, 255, 255, 0.018)';
+        ctx.fillRect(rx, ry, rw, rh);
+        ctx.strokeStyle = onPcb ? 'rgba(16, 185, 129, 0.22)' : 'rgba(255, 255, 255, 0.04)';
+        ctx.strokeRect(rx + 0.5, ry + 0.5, rw - 1, rh - 1);
+      } else {
+        let tCell = 35;
+
+        state.sockets.forEach(s => {
+          const sr = sim.socketResults.get(s.id);
+          s.chiplets.forEach(c => {
+            const cst = sr && sr.chipletStats ? sr.chipletStats.get(c.id) : null;
+            c.blocks.forEach(b => {
+              const br = cst && cst.blocks ? cst.blocks.get(b.id) : null;
+              if (!br || br.temp < 45) return;
+              const bx = s.x + c.x + b.x + m, by = s.y + c.y + b.y + m;
+              const dx = Math.max(0, Math.max(bx - (x + 0.5), (x + 0.5) - (bx + b.w)));
+              const dy = Math.max(0, Math.max(by - (y + 0.5), (y + 0.5) - (by + b.h)));
+              const sp = br.temp - Math.hypot(dx, dy) * 6.5;
+              if (sp > tCell) tCell = sp;
+            });
+          });
+        });
+
+        sim.vrmDetails.forEach(vd => {
+          const vx = vd.x + m, vy = vd.y + m;
+          const dx = Math.max(0, Math.max(vx - (x + 0.5), (x + 0.5) - (vx + 2)));
+          const dy = Math.max(0, Math.max(vy - (y + 0.5), (y + 0.5) - (vy + 2)));
+          const sp = vd.temp - Math.hypot(dx, dy) * 7.0;
+          if (sp > tCell) tCell = sp;
+        });
+
+        sim.traceDetails.forEach(td => {
+          const tx = td.x + m, ty = td.y + m;
+          const dx = Math.max(0, Math.max(tx - (x + 0.5), (x + 0.5) - (tx + td.w)));
+          const dy = Math.max(0, Math.max(ty - (y + 0.5), (y + 0.5) - (ty + td.h)));
+          const sp = td.rTemp - Math.hypot(dx, dy) * 7.5;
+          if (sp > tCell) tCell = sp;
+        });
+
+        (sim.ssdDetails || Array.of()).forEach(sd => {
+          const sx = sd.x + m, sy = sd.y + m;
+          const dx = Math.max(0, Math.max(sx - (x + 0.5), (x + 0.5) - (sx + sd.w)));
+          const dy = Math.max(0, Math.max(sy - (y + 0.5), (y + 0.5) - (sy + sd.h)));
+          const sp = sd.temp - Math.hypot(dx, dy) * 7.5;
+          if (sp > tCell) tCell = sp;
+        });
+
+        (sim.wifiDetails || Array.of()).forEach(wf => {
+          const wx = wf.x + m, wy = wf.y + m;
+          const dx = Math.max(0, Math.max(wx - (x + 0.5), (x + 0.5) - (wx + wf.w)));
+          const dy = Math.max(0, Math.max(wy - (y + 0.5), (y + 0.5) - (wy + wf.h)));
+          const sp = wf.temp - Math.hypot(dx, dy) * 8.0;
+          if (sp > tCell) tCell = sp;
+        });
+
+        (sim.chokeDetails || Array.of()).forEach(cd => {
+          const cx = cd.x + m, cy = cd.y + m;
+          const dx = Math.max(0, Math.max(cx - (x + 0.5), (x + 0.5) - (cx + cd.w)));
+          const dy = Math.max(0, Math.max(cy - (y + 0.5), (y + 0.5) - (cy + cd.h)));
+          const sp = cd.temp - Math.hypot(dx, dy) * 7.5;
+          if (sp > tCell) tCell = sp;
+        });
+
+        radList.forEach(r => {
+          if (r.t <= 38) return;
+          const dx = Math.max(0, Math.max(r.x - (x + 0.5), (x + 0.5) - (r.x + r.w)));
+          const dy = Math.max(0, Math.max(r.y - (y + 0.5), (y + 0.5) - (r.y + r.h)));
+          const sp = r.t - Math.hypot(dx, dy) * 5.2;
+          if (sp > tCell) tCell = sp;
+        });
+
+        hotPipes.forEach(hp => {
+          const st = perf.pipeStats.get(hp.id);
+          const hotT = st.pipeHotTemp;
+          const coldT = Math.max(38, hotT - 20);
+          const pts = hp.pts || Array.of();
+          for (let i = 1; i < pts.length; i++) {
+            const x1 = pts[i - 1].x + 0.5, y1 = pts[i - 1].y + 0.5;
+            const x2 = pts[i].x + 0.5, y2 = pts[i].y + 0.5;
+            const l2 = (x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1) || 1;
+            const proj = Math.max(0, Math.min(1, ((x + 0.5 - x1) * (x2 - x1) + (y + 0.5 - y1) * (y2 - y1)) / l2));
+            const dist = Math.hypot((x + 0.5) - (x1 + proj * (x2 - x1)), (y + 0.5) - (y1 + proj * (y2 - y1)));
+            if (dist < 3.2) {
+              const pipeT = hotT - (hotT - coldT) * ((i - 1 + proj) / Math.max(1, pts.length - 1));
+              const sp = pipeT - dist * 7.5;
+              if (sp > tCell) tCell = sp;
+            }
+          }
+        });
+
+        const ac = sim.aero && sim.aero.airGrid && sim.aero.airGrid[y] ? sim.aero.airGrid[y][x] : null;
+        if (ac && ac.speed > 0.08 && ac.isExhaust && maxActiveRadT > 40) {
+          const realExTemp = Math.round(35 + (maxActiveRadT - 35) * Math.min(1, ac.speed * 0.95));
+          const finalT = Math.max(tCell, realExTemp);
+          ctx.fillStyle = heatCol(finalT, Math.min(0.68, 0.28 + ac.speed * 0.35));
+        } else if (ac && ac.speed > 0.1 && !ac.isExhaust && tCell < 42) {
+          ctx.fillStyle = 'rgba(56, 189, 248, ' + Math.min(0.42, 0.14 + ac.speed * 0.22) + ')';
+        } else {
+          ctx.fillStyle = heatCol(tCell, 0.38);
+        }
+        ctx.fillRect(rx, ry, rw, rh);
+      }
+    }
+  }
+
+  bgCanvas.oncontextmenu = e => {
+    if (state.coolTool === 'pipe' && state.activePipePts.length > 0) {
+      e.preventDefault();
+      finishActivePipe();
+    }
+  };
+
+  bgCanvas.onclick = e => {
+    const rect = bgCanvas.getBoundingClientRect();
+    const x = Math.floor(((e.clientX - rect.left) / (state.zoom || 1)) / step);
+    const y = Math.floor(((e.clientY - rect.top) / (state.zoom || 1)) / step);
+    if (x < 0 || x >= gridW || y < 0 || y >= gridH) return;
+
+    if (state.coolTool === 'plate' && x + state.plateW <= gridW && y + state.plateH <= gridH) {
+      state.coolPlates.push({ id: 'cp' + Date.now(), x, y, w: state.plateW, h: state.plateH, tim: state.plateTim });
+      render();
+    } else if (state.coolTool === 'spreader' && x + state.spreaderW <= gridW && y + state.spreaderH <= gridH) {
+      state.coolSpreaders.push({ id: 'sp' + Date.now(), x, y, w: state.spreaderW, h: state.spreaderH, mat: state.spreaderMat, pad: state.spreaderPad });
+      render();
+    } else if (state.coolTool === 'pipe') {
+      state.activePipePts.push({ x, y });
+      render();
+    } else if (state.coolTool === 'rad' && x + state.radW <= gridW && y + state.radH <= gridH) {
+      state.coolRads.push({ id: 'rad' + Date.now(), x, y, w: state.radW, h: state.radH, mat: state.radMat, fpi: state.radFpi });
+      render();
+    } else if (state.coolTool === 'fan' && x + state.fanSize <= gridW && y + state.fanSize <= gridH) {
+      state.coolFans.push({
+        id: 'fan' + Date.now(), x, y, w: state.fanSize, h: state.fanSize,
+        rpmPct: state.fanRpm, ftype: state.fanType, dir: state.fanDir,
+        dir2: state.fanDir2, nozzle: state.fanNozzle
+      });
+      render();
+    } else if (state.coolTool === 'duct' && x + state.ductW <= gridW && y + state.ductH <= gridH) {
+      state.coolDucts.push({ id: 'dct' + Date.now(), x, y, w: state.ductW, h: state.ductH });
+      render();
+    }
+  };
+  board.append(bgCanvas);
+
 // Полупрозрачные сокеты и чиплеты с рентгеном тепловизора
 state.sockets.forEach(s => {
 const sr = sim.socketResults.get(s.id);
@@ -1634,20 +1672,32 @@ p.append(dupCoolBtn);
 }
 }
 /* === НИЖНЯЯ СТРОКА ТЕЛЕМЕТРИИ === */
+
 function renderBottomBar(sim) {
-const b = document.getElementById('bottomBar');
-b.replaceChildren();
-const card = (lbl, val, sub, cls) => {
-const c = el('div', 'stat-card');
-c.append(el('small', '', lbl), el('b', cls || '', val), el('span', '', sub));
-b.append(c);
-};
-const tCls = sim.maxPkgTemp >= 92 ? 'hot' : sim.maxPkgTemp >= 80 ? 'warn' : 'ok';
-card('Потребление / Отвод', sim.totalPwr + ' / ' + sim.coolingPerf.effectiveCoolingW + ' Вт', 'Потери VRM: ' + sim.totalVrmLossW + ' Вт', sim.totalPwr > sim.coolingPerf.effectiveCoolingW ? 'warn' : 'ok');
-card('Пик температуры чипов', sim.maxPkgTemp + ' °C', 'VRAM: ' + sim.maxRamTemp + '° | VRM: ' + sim.maxVrmTemp + '°', tCls);
-card('Графика и ИИ-ядра', sim.totalALU + ' ALU • ' + sim.totalRT + ' RT', 'NPU: ' + sim.totalTensor + ' TOPS', 'ok');
-card('Кэш и Hit Rate', sim.totalL3 + ' МБ L3', 'Попаданий в кэш: ' + sim.hitRate + '%');
-card('Пропускная способность', sim.peakBW + ' ГБ/с', 'ОЗУ: ' + sim.cpuMemGB + 'ГБ | VRAM: ' + sim.gpuMemGB + 'ГБ', sim.isMemThrottled ? 'hot' : 'ok');
-const ssdFoot = (sim.totalSsdGB || 0) >= 1024 ? ((sim.totalSsdGB / 1024).toFixed(1) + 'ТБ') : ((sim.totalSsdGB || 0) + 'ГБ');
-card('Кремний и SSD', sim.totalArea + ' мм²', 'SSD: ' + ssdFoot + ' | PCIe: ' + (sim.usedPcieLanes || 0) + '/' + sim.totalPcieLanes + 'x');
+  const b = document.getElementById('bottomBar');
+  b.replaceChildren();
+
+  const card = (lbl, val, sub, cls) => {
+    const c = el('div', 'stat-card');
+    c.append(el('small', '', lbl), el('b', cls || '', val), el('span', '', sub));
+    b.append(c);
+  };
+  const base = state.abBaseline;
+  const dPwr = base ? fmtDelta(sim.totalPwr, base.totalPwr, ' Вт') : '';
+  const dTemp = base ? fmtDelta(sim.maxPkgTemp, base.maxPkgTemp, '°') : '';
+  const dNoise = base ? (' | Шум: ' + (sim.totalNoiseDb || 0) + ' дБА' + fmtDelta(sim.totalNoiseDb || 0, base.totalNoiseDb, ' дБА')) : '';
+  const dBw = base ? fmtDelta(sim.peakBW, base.peakBW, ' ГБ/с') : '';
+
+  const tCls = sim.maxPkgTemp >= 92 ? 'hot' : sim.maxPkgTemp >= 80 ? 'warn' : 'ok';
+  card('Потребление / Отвод', sim.totalPwr + ' / ' + sim.coolingPerf.effectiveCoolingW + ' Вт' + dPwr, 'Потери VRM: ' + sim.totalVrmLossW + ' Вт' + dNoise, sim.totalPwr > sim.coolingPerf.effectiveCoolingW ? 'warn' : 'ok');
+  card('Пик температуры чипов', sim.maxPkgTemp + ' °C' + dTemp, 'VRAM: ' + sim.maxRamTemp + '° | VRM: ' + sim.maxVrmTemp + '°', tCls);
+  card('Графика и ИИ-ядра', sim.totalALU + ' ALU • ' + sim.totalRT + ' RT', 'NPU: ' + sim.totalTensor + ' TOPS', 'ok');
+
+  const cacheSub = sim.gpuCacheMB > 0
+    ? ('CPU L3: ' + (sim.cpuL3 || 0) + 'МБ | GPU L2/L3: ' + sim.gpuCacheMB + 'МБ • Hit: ' + sim.hitRate + '%')
+    : ('CPU L3: ' + (sim.cpuL3 || 0) + ' МБ • Попаданий в кэш: ' + sim.hitRate + '%');
+  card('Кэш и Hit Rate', sim.totalL3 + ' МБ L3', cacheSub);
+  card('Пропускная способность', sim.peakBW + ' ГБ/с' + dBw, 'ОЗУ: ' + sim.cpuMemGB + 'ГБ | VRAM: ' + sim.gpuMemGB + 'ГБ', sim.isMemThrottled ? 'hot' : 'ok');
+  const ssdFoot = (sim.totalSsdGB || 0) >= 1024 ? ((sim.totalSsdGB / 1024).toFixed(1) + 'ТБ') : ((sim.totalSsdGB || 0) + 'ГБ');
+  card('Кремний и линии', sim.totalArea + ' мм² • SSD ' + ssdFoot, 'PCIe: ' + (sim.usedPcieLanes || 0) + '/' + (sim.totalPcieLanes || 0) + 'x' + (sim.pcieBreakdown || ''));
 }

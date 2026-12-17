@@ -326,6 +326,7 @@ function simulate() {
   let totalPcieLanes = 0;
   let totalChipsCount = 0;
   let globalMaxTemp = 35;
+  let cpuL3 = 0, gpuCacheMB = 0;
 
   // --- РАСЧЕТ КАЖДОГО СОКЕТА И ЕГО ЧИПЛЕТОВ ---
   state.sockets.forEach(s => {
@@ -368,6 +369,7 @@ aggL1 += (b.l1 || 128);
   const areaRatio = bArea / 6;
   const aluCount = Math.round(128 * areaRatio);
 aggALU += aluCount;
+gpuCacheMB += Math.round((b.l2 || 4096) / 1024);
   const baseF = (b.base || 1900) * node.freqBonus;
   const boostF = (b.boost || 2750) * node.freqBonus;
   const load = isIdle ? 0.05 : (workload === 'gaming' ? 0.92 : 0.78);
@@ -388,6 +390,7 @@ p = bArea * 2.1 * load * node.pwrMult * (isArm ? 0.75 : 1.0);
 activeBlocksCount++;
 const l3Cap = (b.cap || 32) + (b.vcache ? 64 : 0);
 aggL3 += l3Cap;
+if (s.role === 'gpu') gpuCacheMB += l3Cap; else cpuL3 += l3Cap;
 p = (bArea * 1.1 + (b.vcache ? 3.5 : 0)) * (isIdle ? 0.3 : 1.0) * node.pwrMult;
 } else if (b.type === 'mem') {
 activeBlocksCount++;
@@ -972,6 +975,14 @@ const avgTraceMm = traceDetails.length ? Math.round(sumMm / traceDetails.length)
   const activeRes = socketResults.get(state.selectedSocketId) || {
     monoYield: 90, avgMcmYield: 90, icLat: 0, icPwr: 0, chipletStats: new Map()
   };
+  const gpuLanesUsed = state.sockets.length > 1 ? 16 : 0;
+  const ssdLanesUsed = (state.ssds || Array.of()).length * 4;
+  const wifiLanesUsed = (state.wifis || Array.of()).reduce((acc, wf) => acc + ((getProp(WIFI_DEFS, wf.gen || 'wifi7') || WIFI_DEFS.wifi7).lanes), 0);
+  let pcieParts = Array.of();
+  if (gpuLanesUsed > 0) pcieParts.push('x' + gpuLanesUsed + ' GPU');
+  if (ssdLanesUsed > 0) pcieParts.push('x' + ssdLanesUsed + ' SSD');
+  if (wifiLanesUsed > 0) pcieParts.push('x' + wifiLanesUsed + ' Wi-Fi');
+  const pcieBreakdown = pcieParts.length ? (' (' + pcieParts.join(', ') + ')') : '';
 
 return {
 socketResults,
@@ -1013,6 +1024,10 @@ totalPcieLanes,
 wifiDetails,
 totalNoiseDb: aero.totalNoiseDb,
 coolingPerf,
-aero
+aero,
+cpuL3,
+gpuCacheMB,
+hasGpuBlocks: aggALU > 0,
+pcieBreakdown
   };
 }

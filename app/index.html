@@ -37,8 +37,15 @@
     <div class="sep"></div>
 
     <span id="topCoolBadge" class="top-badge">Отвод СО: 120 Вт</span>
+    <button id="btnAbPin" title="Зафиксировать текущие показатели как Базу A для сравнения (ПКМ — сбросить)">⚖ Сравнить A/B</button>
 
     <div class="spacer"></div>
+    <select id="presetSel" title="Загрузить готовую эталонную сборку">
+      <option value="">Пресеты сборок...</option>
+      <option value="laptop_gaming">Игровой ноутбук (CPU + dGPU)</option>
+      <option value="ultrabook_passive">Ультрабук 0 дБ (ARM + Пассив)</option>
+      <option value="gpu_fe">Видеокарта Founders Edition (V-вырез)</option>
+    </select>
 
     <button id="btnBenchOpen" class="btn-bench">▶ Бенчмарк (CPU + GPU)</button>
     <button id="btnSaveJson">Сохранить JSON</button>

@@ -74,7 +74,17 @@
     fInp.click();
   };
   fInp.onchange = e => { if (e.target.files && e.target.files[0]) importProjectJson(e.target.files[0]); };
-
+  const pSel = document.getElementById('presetSel');
+  if (pSel) {
+    pSel.onchange = () => {
+      if (pSel.value) {
+        loadPreset(pSel.value);
+        pSel.value = '';
+      }
+    };
+  }
+    const btnAb = document.getElementById('btnAbPin');
+  if (btnAb) btnAb.onclick = toggleAbBaseline;
   // === БЕНЧМАРК ===
   const modal = document.getElementById('benchModal');
   const banner = document.getElementById('benchBanner');
@@ -116,7 +126,7 @@
         });
       });
     });
-    return { cpuT: hasCpu ? cpuT : 35, gpuT: hasGpu ? gpuT : 35 };
+    return { cpuT: hasCpu ? cpuT : 35, gpuT: hasGpu ? gpuT : null, hasGpu };
   }
 
   function startSuite() {
@@ -375,8 +385,24 @@ const vLine = el('div', '', 'Вердикт: ' + verdict);
 vLine.style.cssText = 'font-size:11px;color:#fbbf24;margin-top:2px;';
 reportBox.append(rTitle, gridRep, vLine);
 }
-}
-}, 200);
-}
-render();
+       const mdBtn = el('button', '', '📋 Скопировать отчёт в Markdown');
+        mdBtn.style.marginTop = '4px';
+        mdBtn.onclick = () => {
+          const nodesList = Array.from(new Set(state.sockets.flatMap(s => s.chiplets.map(c => c.node + 'нм')))).join(' + ');
+          const mdText = '### Отчёт ChipForge Lab\n' +
+            '- **Конфигурация:** ' + state.sockets.length + ' сокета (' + nodesList + '), ' + sim.totalArea + ' мм²\n' +
+            '- **Память:** ОЗУ ' + sim.cpuMemGB + ' ГБ (' + sim.cpuBus + '-bit) | VRAM ' + sim.gpuMemGB + ' ГБ (' + sim.gpuBus + '-bit, ' + sim.peakBW + ' ГБ/с)\n' +
+            '- **Охлаждение и шум:** отвод ' + sim.coolingPerf.effectiveCoolingW + ' Вт | пик шума ' + peakNoiseDb + ' дБА\n' +
+            '- **Результат (' + durSec + 'с):** ' + banner.textContent.replace('✓ ', '') + '\n' +
+            '- **Пик температур:** CPU ' + peakCpuT + '°C | GPU ' + (temps.hasGpu ? (peakGpuT + '°C') : 'N/A') + ' | VRAM ' + peakVramT + '°C | VRM ' + peakVrmT + '°C';
+          if (navigator.clipboard) navigator.clipboard.writeText(mdText);
+          mdBtn.textContent = '✓ Скопировано в буфер обмена!';
+          setTimeout(() => { mdBtn.textContent = '📋 Скопировать отчёт в Markdown'; }, 2000);
+        };
+        reportBox.append(mdBtn);
+      }
+    }, 200);
+  }
+
+  render();
 })();
