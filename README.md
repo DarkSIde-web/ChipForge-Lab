@@ -1,4 +1,12 @@
 <div align="center">
+
+![ChipForge Lab Icon](https://gitflic.ru)
+
+# ChipForge Lab
+
+**4-уровневый инженерный симулятор процессоров, материнских плат, систем охлаждения и ИИ-бенчмарк**
+
+</div>
 <img src="icon.png" width="96" alt="ChipForge Lab Icon" />
   <h1>ChipForge &amp; Lab</h1>
   <p><b>4-уровневый инженерный симулятор процессоров, материнских плат, систем охлаждения и ИИ-бенчмарк</b></p>
