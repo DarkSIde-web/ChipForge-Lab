@@ -327,6 +327,7 @@ const hdr = el('div', 'slider-hdr');
 const valTag = el('b', '', String(val));
 hdr.append(el('span', '', label), valTag);
 const inp = el('input');
+inp.id = inp.name = 'ui_fld_' + (++_fieldUid);
 inp.type = 'range';
 inp.min = min;
 inp.max = max;
@@ -340,10 +341,12 @@ onChange(num);
 wrap.append(hdr, inp);
 parent.append(wrap);
 }
+let _fieldUid = 0;
 function addSelect(parent, label, options, currentVal, onChange) {
 const wrap = el('div', 'slider-wrap');
 if (label) wrap.append(el('div', 'slider-hdr', label));
 const sel = el('select');
+sel.id = sel.name = 'ui_fld_' + (++_fieldUid);
 options.forEach(o => {
 const opt = el('option', '', o.t);
 opt.value = o.v;
@@ -618,49 +621,122 @@ const INITIAL_SNAPSHOT = JSON.stringify({
 function loadPreset(key) {
   if (!key) return;
   if (key === 'laptop_gaming') {
-    applyLoadedState(JSON.parse(INITIAL_SNAPSHOT));
-    return;
-  }
-
-  if (key === 'ultrabook_passive') {
-    const ultra = {
-      pcbW: 30, pcbH: 20, pcbMask: null,
-      sysRamType: 'lpddr5x', vramType: 'gddr7',
-      sockets: Array.of({
-        id: 's_ult', name: 'ARM-SoC', role: 'cpu', x: 8, y: 6, subW: 8, subH: 8,
-        interconnect: 'mono', sockLimitEnabled: true, sockPowerLimit: 18,
-        chiplets: Array.of({
-          id: 'c_ult', name: 'M-Die', x: 1, y: 1, w: 6, h: 6, node: 3, arch: 'arm',
-          plEnabled: false, powerLimit: 18,
-          blocks: Array.of(
-            { id: 'u1', type: 'pcore', x: 0, y: 0, w: 2, h: 2, base: 3.2, boost: 4.4, uv: -45, l1: 128, l2: 4096 },
-            { id: 'u2', type: 'ecore', x: 2, y: 0, w: 1, h: 1, base: 2.2, boost: 3.1, uv: -40, l1: 64, l2: 1024 },
-            { id: 'u3', type: 'ecore', x: 3, y: 0, w: 1, h: 1, base: 2.2, boost: 3.1, uv: -40, l1: 64, l2: 1024 },
-            { id: 'u4', type: 'gpu',   x: 0, y: 2, w: 2, h: 3, base: 1100, boost: 1500, uv: -40, l1: 128, l2: 2048 },
-            { id: 'u5', type: 'npu',   x: 2, y: 2, w: 2, h: 2 },
-            { id: 'u6', type: 'l3',    x: 4, y: 0, w: 2, h: 2, cap: 24, vcache: false },
-            { id: 'u7', type: 'mem',   x: 4, y: 2, w: 2, h: 2 },
-            { id: 'u8', type: 'io',    x: 2, y: 4, w: 2, h: 2 }
-          )
-        })
-      }),
-      ramChips: Array.of(
-        { id: 'um1', x: 8, y: 2, w: 2, h: 3, form: 'lp_bga', capGB: 16, memKey: 'lpddr5x' },
-        { id: 'um2', x: 12, y: 2, w: 2, h: 3, form: 'lp_bga', capGB: 16, memKey: 'lpddr5x' }
-      ),
-      vrmBlocks: Array.of(
-        { id: 'uv1', x: 5, y: 7, vtype: 'drmos' },
-        { id: 'uv2', x: 5, y: 10, vtype: 'memvrm' }
-      ),
-      chokes: Array.of({ id: 'uch1', x: 7, y: 7, w: 1, h: 2 }),
-      ssds: Array.of({ id: 'ussd1', x: 18, y: 4, w: 4, h: 8, form: 'm2_2242', capGB: 1024, gen: 4 }),
-      wifis: Array.of({ id: 'uwf1', x: 18, y: 13, w: 2, h: 2, form: 'bga_rf', gen: 'wifi7' }),
-      coolMargin: 4,
-      coolPlates: Array.of(),
-      coolSpreaders: Array.of({ id: 'usp1', x: 9, y: 8, w: 14, h: 12, mat: 'copper', pad: 'putty' }),
-      coolPipes: Array.of(), coolRads: Array.of(), coolFans: Array.of(), coolDucts: Array.of()
+    const gamingLap = {
+      pcbW: 78, pcbH: 38,
+      pcbMask: state.pcbMask, // используется вырезанная форма трапеции из твоего проекта
+      sysRamType: 'ddr5', vramType: 'gddr7',
+      sockets: [
+        {
+          id: 's_cpu', name: 'CPU', role: 'cpu', x: 23, y: 11, subW: 12, subH: 6,
+          interconnect: 'emib', sockLimitEnabled: true, sockPowerLimit: 55,
+          chiplets: [
+            {
+              id: 'c_ccd0', name: 'CPU', x: 1, y: 1, w: 8, h: 4, node: 3, arch: 'x86', plEnabled: false, powerLimit: 65,
+              blocks: [
+                { id: 'b1', type: 'pcore', x: 0, y: 0, w: 2, h: 2, base: 2.6, boost: 4.2, uv: -30, l1: 96, l2: 2048 },
+                { id: 'b2', type: 'pcore', x: 2, y: 0, w: 2, h: 2, base: 2.6, boost: 4.2, uv: -30, l1: 96, l2: 2048 },
+                { id: 'b3', type: 'pcore', x: 0, y: 2, w: 2, h: 2, base: 2.6, boost: 4.2, uv: -30, l1: 96, l2: 2048 },
+                { id: 'b4', type: 'pcore', x: 2, y: 2, w: 2, h: 2, base: 2.6, boost: 4.2, uv: -30, l1: 96, l2: 2048 },
+                { id: 'b5', type: 'ecore', x: 4, y: 0, w: 1, h: 1, base: 2.1, boost: 3.6, uv: -25, l1: 64, l2: 1024 },
+                { id: 'b6', type: 'ecore', x: 4, y: 1, w: 1, h: 1, base: 2.1, boost: 3.6, uv: -25, l1: 64, l2: 1024 },
+                { id: 'b7', type: 'ecore', x: 4, y: 2, w: 1, h: 1, base: 2.1, boost: 3.6, uv: -25, l1: 64, l2: 1024 },
+                { id: 'b8', type: 'ecore', x: 4, y: 3, w: 1, h: 1, base: 2.1, boost: 3.6, uv: -25, l1: 64, l2: 1024 },
+                { id: 'b9', type: 'ecore', x: 5, y: 0, w: 1, h: 1, base: 2.1, boost: 3.6, uv: -25, l1: 64, l2: 1024 },
+                { id: 'b10', type: 'ecore', x: 5, y: 1, w: 1, h: 1, base: 2.1, boost: 3.6, uv: -25, l1: 64, l2: 1024 },
+                { id: 'b11', type: 'ecore', x: 5, y: 2, w: 1, h: 1, base: 2.1, boost: 3.6, uv: -25, l1: 64, l2: 1024 },
+                { id: 'b12', type: 'ecore', x: 5, y: 3, w: 1, h: 1, base: 2.1, boost: 3.6, uv: -25, l1: 64, l2: 1024 },
+                { id: 'b13', type: 'l3', x: 6, y: 0, w: 1, h: 2, cap: 32, vcache: false },
+                { id: 'b14', type: 'gpu', x: 6, y: 2, w: 1, h: 2, base: 1000, boost: 2100, uv: -30, l1: 128, l2: 4096 },
+                { id: 'b15', type: 'mem', x: 7, y: 0, w: 1, h: 4 }
+              ]
+            },
+            {
+              id: 'c_hab', name: 'HAB', x: 9, y: 1, w: 2, h: 4, node: 3, arch: 'x86', plEnabled: false, powerLimit: 65,
+              blocks: [{ id: 'b16', type: 'io', x: 0, y: 0, w: 2, h: 4 }]
+            }
+          ]
+        },
+        {
+          id: 's_gpu', name: 'GPU', role: 'gpu', x: 46, y: 10, subW: 8, subH: 8,
+          interconnect: 'mono', sockLimitEnabled: true, sockPowerLimit: 105,
+          chiplets: [
+            {
+              id: 'c_gpu', name: 'DIE-0', x: 2, y: 2, w: 4, h: 4, node: 3, arch: 'x86', plEnabled: true, powerLimit: 105,
+              blocks: [
+                { id: 'bg1', type: 'npu', x: 0, y: 1, w: 1, h: 2 },
+                { id: 'bg2', type: 'gpu', x: 1, y: 0, w: 2, h: 3, base: 1650, boost: 2750, uv: 50, l1: 128, l2: 4096 },
+                { id: 'bg3', type: 'rt', x: 3, y: 1, w: 1, h: 2 },
+                { id: 'bg4', type: 'l3', x: 1, y: 3, w: 2, h: 1, cap: 32, vcache: false }
+              ]
+            }
+          ]
+        }
+      ],
+      ramChips: [
+        { id: 'm1', x: 57, y: 15, w: 3, h: 3, form: 'g_bga', capGB: 2, memKey: 'gddr7' },
+        { id: 'm2', x: 57, y: 10, w: 3, h: 3, form: 'g_bga', capGB: 2, memKey: 'gddr7' },
+        { id: 'm3', x: 46, y: 5, w: 3, h: 3, form: 'g_bga', capGB: 2, memKey: 'gddr7' },
+        { id: 'm4', x: 51, y: 5, w: 3, h: 3, form: 'g_bga', capGB: 2, memKey: 'gddr7' },
+        { id: 'm5', x: 23, y: 20, w: 14, h: 3, form: 'sodimm', capGB: 16, memKey: 'ddr5' },
+        { id: 'm6', x: 23, y: 24, w: 14, h: 3, form: 'sodimm', capGB: 16, memKey: 'ddr5' }
+      ],
+      vrmBlocks: [
+        { id: 'v1', x: 23, y: 5, vtype: 'drmos' }, { id: 'v2', x: 26, y: 5, vtype: 'drmos' },
+        { id: 'v3', x: 29, y: 5, vtype: 'drmos' }, { id: 'v4', x: 32, y: 5, vtype: 'drmos' },
+        { id: 'v5', x: 35, y: 5, vtype: 'drmos' },
+        { id: 'v6', x: 45, y: 23, vtype: 'drmos' }, { id: 'v7', x: 48, y: 23, vtype: 'drmos' },
+        { id: 'v8', x: 51, y: 23, vtype: 'drmos' }, { id: 'v9', x: 54, y: 23, vtype: 'drmos' },
+        { id: 'v10', x: 58, y: 22, vtype: 'memvrm' }
+      ],
+      chokes: [
+        { id: 'ch1', x: 23, y: 7, w: 2, h: 1 }, { id: 'ch2', x: 26, y: 7, w: 2, h: 1 },
+        { id: 'ch3', x: 29, y: 7, w: 2, h: 1 }, { id: 'ch4', x: 32, y: 7, w: 2, h: 1 },
+        { id: 'ch5', x: 35, y: 7, w: 2, h: 1 },
+        { id: 'ch6', x: 45, y: 22, w: 2, h: 1 }, { id: 'ch7', x: 48, y: 22, w: 2, h: 1 },
+        { id: 'ch8', x: 51, y: 22, w: 2, h: 1 }, { id: 'ch9', x: 54, y: 22, w: 2, h: 1 },
+        { id: 'ch10', x: 58, y: 21, w: 2, h: 1 }
+      ],
+      ssds: [{ id: 'ssd1', x: 6, y: 18, w: 4, h: 16, form: 'm2_2280', capGB: 1024, gen: 5 }],
+      wifis: [{ id: 'wf1', x: 13, y: 18, w: 4, h: 6, form: 'm2_2230', gen: 'wifi7' }],
+      coolMargin: 6,
+      coolPlates: [
+        { id: 'cp1', x: 52, y: 16, w: 8, h: 8, tim: 'ptm7950' },
+        { id: 'cp2', x: 29, y: 17, w: 12, h: 6, tim: 'ptm7950' }
+      ],
+      coolSpreaders: [
+        { id: 'sp1', x: 28, y: 10, w: 16, h: 7, mat: 'alu', pad: 'pad12' },
+        { id: 'sp2', x: 50, y: 24, w: 16, h: 9, mat: 'alu', pad: 'pad12' },
+        { id: 'sp3', x: 60, y: 16, w: 8, h: 8, mat: 'alu', pad: 'pad12' },
+        { id: 'sp4', x: 50, y: 10, w: 15, h: 6, mat: 'alu', pad: 'pad12' },
+        { id: 'sp5', x: 41, y: 16, w: 11, h: 8, mat: 'alu', pad: 'none' },
+        { id: 'sp6', x: 26, y: 23, w: 15, h: 2, mat: 'alu', pad: 'none' },
+        { id: 'sp7', x: 25, y: 17, w: 4, h: 6, mat: 'alu', pad: 'none' }
+      ],
+      coolPipes: [
+        { id: 'hp1', dia: 10, pts: [{ x: 82, y: 2 }, { x: 70, y: 2 }, { x: 68, y: 3 }, { x: 67, y: 5 }, { x: 66, y: 10 }, { x: 65, y: 15 }, { x: 60, y: 18 }, { x: 53, y: 18 }, { x: 45, y: 18 }, { x: 32, y: 18 }, { x: 27, y: 17 }, { x: 23, y: 10 }, { x: 21, y: 5 }, { x: 20, y: 3 }, { x: 18, y: 2 }, { x: 6, y: 2 }] },
+        { id: 'hp2', dia: 6, pts: [{ x: 52, y: 22 }, { x: 58, y: 22 }, { x: 67, y: 22 }, { x: 74, y: 22 }, { x: 81, y: 21 }, { x: 84, y: 19 }, { x: 85, y: 18 }, { x: 85, y: 7 }] },
+        { id: 'hp3', dia: 8, pts: [{ x: 52, y: 20 }, { x: 60, y: 20 }, { x: 66, y: 17 }, { x: 68, y: 11 }, { x: 69, y: 6 }, { x: 70, y: 4 }, { x: 82, y: 4 }] },
+        { id: 'hp4', dia: 8, pts: [{ x: 39, y: 20 }, { x: 30, y: 20 }, { x: 25, y: 18 }, { x: 21, y: 11 }, { x: 19, y: 6 }, { x: 18, y: 4 }, { x: 6, y: 4 }] },
+        { id: 'hp5', dia: 6, pts: [{ x: 39, y: 22 }, { x: 30, y: 22 }, { x: 21, y: 21 }, { x: 10, y: 21 }, { x: 5, y: 20 }, { x: 3, y: 18 }, { x: 3, y: 7 }] }
+      ],
+      coolRads: [
+        { id: 'rad1', x: 6, y: 1, w: 14, h: 5, mat: 'copper', fpi: 18 },
+        { id: 'rad2', x: 70, y: 1, w: 14, h: 5, mat: 'copper', fpi: 18 },
+        { id: 'rad3', x: 2, y: 6, w: 3, h: 12, mat: 'copper', fpi: 18 },
+        { id: 'rad4', x: 85, y: 6, w: 3, h: 12, mat: 'copper', fpi: 18 }
+      ],
+      coolFans: [
+        { id: 'fan1', x: 7, y: 7, w: 10, h: 10, rpmPct: 80, ftype: 'axial', dir: 'up', dir2: 'left', nozzle: 2 },
+        { id: 'fan2', x: 73, y: 7, w: 10, h: 10, rpmPct: 65, ftype: 'axial', dir: 'up', dir2: 'right', nozzle: 2 }
+      ],
+      coolDucts: []
     };
-    applyLoadedState(ultra);
+    // Формируем точную вырезанную форму трапеции платы 78x38
+    gamingLap.pcbMask = Array.from({ length: 38 }, (_, y) => {
+      const inset = y >= 14 ? 0 : Math.max(0, 14 - y);
+      return Array.from({ length: 78 }, (_, x) => (x >= inset && x < 78 - inset) ? 1 : 0);
+    });
+    applyLoadedState(gamingLap);
     return;
   }
 

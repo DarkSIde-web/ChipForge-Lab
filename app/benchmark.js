@@ -49,7 +49,16 @@
     const k = e.key.toLowerCase();
 
     if (k === 'r') {
-      if (state.level === 0 && (state.pcbTool === 'ram' || state.pcbTool === 'choke' || state.pcbTool === 'ssd' || state.pcbTool === 'wifi')) {
+      if (state.level === 2) {
+        const c = getActiveChiplet();
+        const b = c ? c.blocks.find(x => x.id === state.selectedBlockId) : null;
+        if (c && b && b.w !== b.h) {
+          const nw = b.h, nh = b.w;
+          if (b.x + nw <= c.w && b.y + nh <= c.h && !c.blocks.some(o => o.id !== b.id && rectsOverlap({ x: b.x, y: b.y, w: nw, h: nh }, o))) {
+            b.w = nw; b.h = nh; render();
+          }
+        }
+      } else if (state.level === 0 && (state.pcbTool === 'ram' || state.pcbTool === 'choke' || state.pcbTool === 'ssd' || state.pcbTool === 'wifi')) {
         state.pcbRot = !state.pcbRot; render();
       } else if (state.level === -1) {
         if (state.coolTool === 'plate') { const t = state.plateW; state.plateW = state.plateH; state.plateH = t; render(); }

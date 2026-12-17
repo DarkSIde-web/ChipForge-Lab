@@ -370,22 +370,22 @@ aggL1 += (b.l1 || 128);
   const aluCount = Math.round(128 * areaRatio);
 aggALU += aluCount;
 gpuCacheMB += Math.round((b.l2 || 4096) / 1024);
-  const baseF = (b.base || 1900) * node.freqBonus;
-  const boostF = (b.boost || 2750) * node.freqBonus;
-  const load = isIdle ? 0.05 : (workload === 'gaming' ? 0.92 : 0.78);
+  const baseF = b.base || 1900;
+  const boostF = b.boost || 2750;
+  const load = isIdle ? 0.05 : (workload === 'gaming' ? 0.95 : 0.82);
 freq = state.boostEnabled ? boostF : baseF;
 const uvMult = Math.max(0.65, 1 + ((b.uv || 0) / 350));
-p = 26.0 * areaRatio * (freq / 2400) * load * node.pwrMult * uvMult * (isArm ? 0.76 : 1.0);
+p = 78.0 * areaRatio * Math.pow(freq / 2400, 1.35) * load * node.pwrMult * uvMult * (isArm ? 0.76 : 1.0);
 } else if (b.type === 'rt') {
 activeBlocksCount++;
 totalRT += bArea * 16;
-const load = isIdle ? 0.05 : (workload === 'gaming' ? 0.85 : 0.40);
-p = bArea * 2.8 * load * node.pwrMult * (isArm ? 0.78 : 1.0);
+const load = isIdle ? 0.05 : (workload === 'gaming' ? 0.88 : 0.40);
+p = bArea * 6.5 * load * node.pwrMult * (isArm ? 0.78 : 1.0);
 } else if (b.type === 'npu') {
 activeBlocksCount++;
 totalTensor += bArea * 64;
-const load = isIdle ? 0.05 : (workload === 'gaming' ? 0.75 : 0.90);
-p = bArea * 2.1 * load * node.pwrMult * (isArm ? 0.75 : 1.0);
+const load = isIdle ? 0.05 : (workload === 'gaming' ? 0.75 : 0.92);
+p = bArea * 4.6 * load * node.pwrMult * (isArm ? 0.75 : 1.0);
 } else if (b.type === 'l3') {
 activeBlocksCount++;
 const l3Cap = (b.cap || 32) + (b.vcache ? 64 : 0);
@@ -513,7 +513,9 @@ const d = Math.hypot((b.x + b.w / 2) - (tsv.x + 0.5), (b.y + b.h / 2) - (tsv.y +
 if (d < 2.6) tsvCool += 6.2 / Math.max(0.75, d);
 });
 const pDens = (br.p || 0) / bArea;
-let t = (isIdle ? 35 : 40 + overloadShift) + pDens * 7.2 - tsvCool;
+const isCpuCore = b.type === 'pcore' || b.type === 'ecore';
+const densMult = isCpuCore ? 15.0 : 2.9;
+let t = (isIdle ? 35 : 38 + overloadShift) + pDens * densMult - tsvCool;
 if (b.type === 'l3' && b.vcache) t += 6.5;
 if (plateCov >= 0.5) {
 t = (t / bestTim.cond) + bestTim.hotspotDelta;
@@ -550,10 +552,20 @@ const finalT = Math.max(35, Math.min(118, Math.round(myT + neighborPush - airDro
 br.temp = finalT;
 if (finalT > chipMaxT) chipMaxT = finalT;
 });
-cst.maxTemp = chipMaxT;
+// Считаем среднюю температуру чиплета и Hot Spot (дельта +8..12°C от плотности тепла и качества термоинтерфейса)
+let sumBlockT = 0;
+blocks.forEach(b => { sumBlockT += (cst.blocks.get(b.id)?.temp || chipMaxT); });
+const avgBlockT = blocks.length ? Math.round(sumBlockT / blocks.length) : chipMaxT;
+const coreAvgT = isIdle ? 36 : Math.round(avgBlockT * 0.45 + chipMaxT * 0.55);
+const hsDelta = isIdle ? 2 : Math.min(14, Math.max(8, Math.round(8 + (cst.pwr / Math.max(1, c.w * c.h)) * 0.85)));
+const hotSpotT = isIdle ? 38 : Math.min(118, coreAvgT + hsDelta);
+
+cst.avgTemp = coreAvgT;
+cst.maxTemp = hotSpotT;
+cst.hotSpotDelta = hotSpotT - coreAvgT;
 cst.coolCoverPct = blocks.length ? Math.round((coverSum / blocks.length) * 100) : 100;
 if (cst.coolCoverPct < 55 && cst.pwr > 5) anyUncovered = true;
-if (chipMaxT > sockMaxTemp) sockMaxTemp = chipMaxT;
+if (hotSpotT > sockMaxTemp) sockMaxTemp = hotSpotT;
 });
 // Взаимный подогрев чиплетов на одной подложке
 chiplets.forEach(c => {
@@ -864,8 +876,8 @@ let maxRamTemp = 36;
 traceDetails.forEach(td => {
 const rx = td.x + m, ry = td.y + m;
     let baseT = isIdle
-      ? 39
-      : (td.isGpu ? (64 + Math.min(20, totalPwr * 0.16)) : (48 + Math.min(14, totalPwr * 0.11))) + (hasMemVrm ? 0 : 7);
+      ? 40
+      : (td.isGpu ? (76 + Math.min(22, totalPwr * 0.18)) : (48 + Math.min(14, totalPwr * 0.11))) + (hasMemVrm ? 0 : 7);
 let covered = false;
 spreaders.forEach(sp => {
 const ix = Math.max(0, Math.min(rx + td.w, sp.x + sp.w) - Math.max(rx, sp.x));
@@ -983,6 +995,12 @@ const avgTraceMm = traceDetails.length ? Math.round(sumMm / traceDetails.length)
   if (ssdLanesUsed > 0) pcieParts.push('x' + ssdLanesUsed + ' SSD');
   if (wifiLanesUsed > 0) pcieParts.push('x' + wifiLanesUsed + ' Wi-Fi');
   const pcieBreakdown = pcieParts.length ? (' (' + pcieParts.join(', ') + ')') : '';
+  let globalAvgTemp = 35;
+  socketResults.forEach(sr => {
+    sr.chipletStats.forEach(cst => {
+      if ((cst.avgTemp || 35) > globalAvgTemp) globalAvgTemp = cst.avgTemp;
+    });
+  });
 
 return {
 socketResults,
@@ -993,6 +1011,7 @@ icLat: activeRes.icLat,
 icPwr: activeRes.icPwr,
 totalArea: +aggArea.toFixed(1),
 totalPwr,
+avgPkgTemp: globalAvgTemp,
 maxPkgTemp: globalMaxTemp,
 totalL3: aggL3,
 totalALU: aggALU,

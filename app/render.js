@@ -191,22 +191,30 @@ function renderLeftPanel(sim) {
     if (state.pcbTool === 'ram') {
       p.append(el('div', 'sec-title', 'Настройка модуля памяти'));
       const gRam = el('div', 'group');
-      addSelect(gRam, 'Форм-фактор:', Object.entries(RAM_FORMS).map(x => ({ v: x.at(0), t: x.at(1).name })), state.ramForm, v => { state.ramForm = v; render(); });
-      const rotBtn = el('button', '', 'Повернуть модуль (R): ' + (state.pcbRot ? 'Горизонтально' : 'Вертикально'));
-      rotBtn.onclick = () => { state.pcbRot = !state.pcbRot; render(); };
-      gRam.append(rotBtn);
-      addSelect(gRam, 'Стандарт системной ОЗУ:', Object.entries(MEM_TYPES).filter(x => !x.at(1).gpuOnly).map(x => ({ v: x.at(0), t: x.at(1).name })), state.sysRamType, v => { state.sysRamType = v; render(); });
+      const ramFormsList = Object.entries(RAM_FORMS || {}).map(x => ({ v: x[0], t: x[1].name }));
+      addSelect(gRam, 'Форм-фактор модуля:', ramFormsList, state.ramForm || 'lp_bga', v => { state.ramForm = v; render(); });
+
+      const rRot = el('div', 'row');
+      const bRot = el('button', '', 'Повернуть модуль (R)');
+      bRot.onclick = () => { state.pcbRot = !state.pcbRot; render(); };
+      rRot.append(el('span', '', 'Ориентация:'), bRot);
+      gRam.append(rRot);
+
+      const sysMemList = Object.entries(MEM_TYPES || {}).filter(x => !x[1].gpuOnly).map(x => ({ v: x[0], t: x[1].name }));
+      addSelect(gRam, 'Стандарт системной ОЗУ:', sysMemList, state.sysRamType || 'lpddr5x', v => { state.sysRamType = v; render(); });
       addSelect(gRam, 'Объём модуля ОЗУ (ГБ):', Array.of(
         { v: 4, t: '4 ГБ' }, { v: 8, t: '8 ГБ' }, { v: 16, t: '16 ГБ' },
         { v: 24, t: '24 ГБ' }, { v: 32, t: '32 ГБ' }, { v: 64, t: '64 ГБ' }
       ), state.sysRamCapGB || 16, v => { state.sysRamCapGB = +v; render(); });
 
-      addSelect(gRam, 'Стандарт видеопамяти VRAM:', Object.entries(MEM_TYPES).filter(x => x.at(1).gpuOnly).map(x => ({ v: x.at(0), t: x.at(1).name })), state.vramType, v => { state.vramType = v; render(); });
+      const vramMemList = Object.entries(MEM_TYPES || {}).filter(x => x[1].gpuOnly).map(x => ({ v: x[0], t: x[1].name }));
+      addSelect(gRam, 'Стандарт видеопамяти VRAM:', vramMemList, state.vramType || 'gddr7', v => { state.vramType = v; render(); });
       addSelect(gRam, 'Объём чипа VRAM (ГБ):', Array.of(
         { v: 1, t: '1 ГБ' }, { v: 2, t: '2 ГБ' }, { v: 4, t: '4 ГБ' },
         { v: 8, t: '8 ГБ' }, { v: 16, t: '16 ГБ' }, { v: 32, t: '32 ГБ (HBM)' }
       ), state.vramCapGB || 4, v => { state.vramCapGB = +v; render(); });
-      }
+      p.append(gRam);
+    }
         if (state.pcbTool === 'vrm') {
       p.append(el('div', 'sec-title', 'Тип силового каскада VRM'));
       const gVrm = el('div', 'group');
@@ -603,11 +611,14 @@ function renderPcbLevel(sim, wrap) {
           if (state.sockets.some(s => rectsOverlap(cand, { x: s.x, y: s.y, w: s.subW, h: s.subH }))) return;
           if (state.ramChips.some(m => rectsOverlap(cand, { x: m.x, y: m.y, w: m.w || 2, h: m.h || 2 }))) return;
           if (state.vrmBlocks.some(v => rectsOverlap(cand, { x: v.x, y: v.y, w: 2, h: 2 }))) return;
+          if ((state.chokes || Array.of()).some(c => rectsOverlap(cand, { x: c.x, y: c.y, w: c.w || 1, h: c.h || 2 }))) return;
+          if ((state.ssds || Array.of()).some(sd => rectsOverlap(cand, { x: sd.x, y: sd.y, w: sd.w || 2, h: sd.h || 6 }))) return;
 
           state.ramChips.push({
-            id: 'm' + Date.now(), x, y, w, h, form: state.ramForm,
+            id: 'm' + Date.now(), x, y, w, h,
+            form: state.ramForm || 'lp_bga',
             capGB: fDef.gpu ? (state.vramCapGB || fDef.defGB) : (state.sysRamCapGB || fDef.defGB),
-            memKey: fDef.gpu ? state.vramType : state.sysRamType
+            memKey: fDef.gpu ? (state.vramType || 'gddr7') : (state.sysRamType || 'lpddr5x')
           });
           render();
         } else if (state.pcbTool === 'vrm') {
@@ -1448,8 +1459,8 @@ function renderRightPanel(sim) {
         };
         addSlider(g, 'Ширина GPU-блока (X)', 1, c.w, 1, b.w, v => resizeGpu('w', v));
         addSlider(g, 'Высота GPU-блока (Y)', 1, c.h, 1, b.h, v => resizeGpu('h', v));
-        addSlider(g, 'Базовая частота (МГц)', 800, 2600, 50, b.base, v => { b.base = v; render(); });
-        addSlider(g, 'Boost частота (МГц)', 1200, 3500, 50, b.boost, v => { b.boost = v; render(); });
+        addSlider(g, 'Базовая частота (МГц)', 800, 2600, 15, b.base, v => { b.base = v; render(); });
+        addSlider(g, 'Boost частота (МГц)', 1200, 3500, 15, b.boost, v => { b.boost = v; render(); });
         addSlider(g, 'Андервольтинг (мВ)', -120, 50, 5, b.uv || 0, v => { b.uv = v; render(); });
         addSlider(g, 'Кэш L1 кластера (КБ)', 32, 512, 32, b.l1 || 128, v => { b.l1 = v; render(); });
         addSlider(g, 'Кэш L2 кластера (КБ)', 1024, 16384, 1024, b.l2 || 4096, v => { b.l2 = v; render(); });
@@ -1478,6 +1489,18 @@ function renderRightPanel(sim) {
       } else {
         g.append(el('small', 'muted', 'Мост TSV вертикально отводит тепло от соседних ядер к медной крышке.'));
       }
+            const rotBtn = el('button', '', '↻ Повернуть блок (R)');
+      rotBtn.onclick = () => {
+        const nw = b.h, nh = b.w;
+        if (b.x + nw <= c.w && b.y + nh <= c.h && !c.blocks.some(o => o.id !== b.id && rectsOverlap({ x: b.x, y: b.y, w: nw, h: nh }, o))) {
+          b.w = nw;
+          b.h = nh;
+          render();
+        } else {
+          alert('Недостаточно свободного места для поворота блока на 90°.');
+        }
+      };
+      g.append(rotBtn);
       const dupBtn = el('button', 'primary', '⧉ Копировать блок (Ctrl + D)');
       dupBtn.onclick = duplicateSelected;
       g.append(dupBtn);
@@ -1659,17 +1682,32 @@ function renderRightPanel(sim) {
     addR('Мощность радиаторов:', perf.totalRadWatts + ' Вт', perf.totalRadWatts >= sim.totalPwr ? 'ok' : 'warn');
     addR('Пропускная способность труб:', perf.connectedPipeWatts + ' Вт');
     addR('Итоговый отвод СО:', perf.effectiveCoolingW + ' Вт', perf.effectiveCoolingW >= sim.totalPwr ? 'ok' : 'hot');
+
     const noiseCls = (sim.totalNoiseDb || 0) >= 48 ? 'hot' : (sim.totalNoiseDb || 0) >= 38 ? 'warn' : 'ok';
     addR('Уровень шума СО:', (sim.totalNoiseDb || 0) > 0 ? (sim.totalNoiseDb + ' дБА') : '0 дБА (Бесшумно)', noiseCls);
-    addR('Пик нагрева чипов:', sim.maxPkgTemp + ' °C', sim.maxPkgTemp >= 92 ? 'hot' : sim.maxPkgTemp >= 80 ? 'warn' : 'ok');
+
+    state.sockets.forEach(s => {
+      const sr = sim.socketResults.get(s.id);
+      if (!sr) return;
+      let sAvg = 35;
+      sr.chipletStats.forEach(cst => { if ((cst.avgTemp || 35) > sAvg) sAvg = cst.avgTemp; });
+      const sHot = sr.maxPkgTemp || 35;
+      const isGpuSock = s.role === 'gpu';
+      const roleTag = isGpuSock ? 'dGPU' : 'CPU';
+      const tempTxt = isGpuSock ? (sAvg + '° / ' + sHot + ' °C') : (sHot + ' °C (Pkg)');
+      const sCls = sHot >= 95 ? 'hot' : sHot >= 85 ? 'warn' : 'ok';
+      addR(s.name + ' [' + roleTag + '] (' + sr.totalPwr + ' Вт):', tempTxt, sCls);
+    });
+
     addR('Пик нагрева VRAM / ОЗУ:', sim.maxRamTemp + ' °C', sim.maxRamTemp >= 95 ? 'hot' : sim.maxRamTemp >= 82 ? 'warn' : 'ok');
     addR('Пик нагрева VRM:', sim.maxVrmTemp + ' °C', sim.maxVrmTemp >= 100 ? 'hot' : sim.maxVrmTemp >= 82 ? 'warn' : 'ok');
-  p.append(g);
-  const dupCoolBtn = el('button', 'primary', '⧉ Копировать выбранный элемент СО (Ctrl + D)');
-dupCoolBtn.onclick = duplicateSelected;
-p.append(dupCoolBtn);
+    p.append(g);
 
-}
+    const dupCoolBtn = el('button', 'primary', '⧉ Копировать выбранный элемент СО (Ctrl + D)');
+    dupCoolBtn.onclick = duplicateSelected;
+    p.append(dupCoolBtn);
+  }
+
 }
 /* === НИЖНЯЯ СТРОКА ТЕЛЕМЕТРИИ === */
 
@@ -1688,9 +1726,10 @@ function renderBottomBar(sim) {
   const dNoise = base ? (' | Шум: ' + (sim.totalNoiseDb || 0) + ' дБА' + fmtDelta(sim.totalNoiseDb || 0, base.totalNoiseDb, ' дБА')) : '';
   const dBw = base ? fmtDelta(sim.peakBW, base.peakBW, ' ГБ/с') : '';
 
-  const tCls = sim.maxPkgTemp >= 92 ? 'hot' : sim.maxPkgTemp >= 80 ? 'warn' : 'ok';
+  const avgT = sim.avgPkgTemp || Math.max(35, sim.maxPkgTemp - 9);
+  const tCls = sim.maxPkgTemp >= 95 ? 'hot' : sim.maxPkgTemp >= 84 ? 'warn' : 'ok';
   card('Потребление / Отвод', sim.totalPwr + ' / ' + sim.coolingPerf.effectiveCoolingW + ' Вт' + dPwr, 'Потери VRM: ' + sim.totalVrmLossW + ' Вт' + dNoise, sim.totalPwr > sim.coolingPerf.effectiveCoolingW ? 'warn' : 'ok');
-  card('Пик температуры чипов', sim.maxPkgTemp + ' °C' + dTemp, 'VRAM: ' + sim.maxRamTemp + '° | VRM: ' + sim.maxVrmTemp + '°', tCls);
+  card('Темп. (Core / Hot Spot)', avgT + '° / ' + sim.maxPkgTemp + ' °C' + dTemp, 'VRAM: ' + sim.maxRamTemp + '° | VRM: ' + sim.maxVrmTemp + '°', tCls);
   card('Графика и ИИ-ядра', sim.totalALU + ' ALU • ' + sim.totalRT + ' RT', 'NPU: ' + sim.totalTensor + ' TOPS', 'ok');
 
   const cacheSub = sim.gpuCacheMB > 0
