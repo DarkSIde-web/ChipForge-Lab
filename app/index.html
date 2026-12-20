@@ -70,46 +70,59 @@
   <footer id="bottomBar" class="bottom-bar"></footer>
 
    <!-- Модальное окно комплексного и ИИ-бенчмарка -->
-  <div id="benchModal" class="modal-backdrop" style="display:none;">
-    <div class="modal-card">
-      <div class="modal-hdr">
-        <span>Инженерный тестовый пакет (CPU / GPU / NPU)</span>
-        <button id="btnBenchClose">✕</button>
-      </div>
-      <div id="benchBanner" class="bench-banner">
-        Готов к запуску тестирования
-      </div>
-      <div class="bench-metrics">
-        <div class="metric-card"><small id="bmFpsLbl">FPS / Скорость</small><b id="bmFps">—</b></div>
-        <div class="metric-card"><small>Темп. CPU / GPU</small><b id="bmCpuT">—</b></div>
-        <div class="metric-card"><small>Обороты / Шум СО</small><b id="bmNoise">—</b></div>
-        <div class="metric-card"><small>Мощность / VRM</small><b id="bmPwr">—</b></div>
-      </div>
-      <canvas id="benchCanvas" width="580" height="175"></canvas>
-      <div id="benchReport" class="bench-report" style="display:none;"></div>
-      <div class="bench-controls">
-        <select id="benchModeSel" title="Тип тестового пакета">
-          <option value="suite" selected>Тест: 3 Этапа (CPU + GPU)</option>
-          <option value="ai_llm">Тест ИИ: LLM Токены/сек (NPU)</option>
-        </select>
-        <select id="benchResSel" title="Разрешение или размер модели LLM">
-          <option value="1.0">1080p FullHD / LLM 8B</option>
-          <option value="0.65">1440p QHD / LLM 32B</option>
-          <option value="0.38">4K Ultra / LLM 70B</option>
-        </select>
-        <select id="benchDurSel" title="Длительность прогрева">
-          <option value="12" selected>12 сек (Быстрый)</option>
-          <option value="30">30 сек (Прогрев СО)</option>
-          <option value="60">60 сек (Стресс-тест)</option>
-        </select>
-        <label class="chk-label">
-          <input type="checkbox" id="benchRtChk" checked>
-          RT + DLSS
-        </label>
-        <button id="btnBenchRun" class="primary">Запустить тест</button>
+    <div id="benchModal" class="modal-backdrop" style="display:none;">
+      <div class="bench-box" style="width: 680px; max-width: 96vw;">
+        <div class="modal-hdr">
+          <b>Инженерный стресс-тест и игровая телеметрия</b>
+          <button id="btnBenchClose">Закрыть ✕</button>
+        </div>
+
+        <div class="row" style="gap: 8px; flex-wrap: wrap;">
+          <select id="benchModeSel" style="flex: 1.3; min-width: 170px;">
+            <option value="game_scene">🎮 Сценарий: Игровая сессия</option>
+            <option value="cpu_render">⚙ Сценарий: Рендер / Компиляция</option>
+            <option value="ai_llm">🧠 Сценарий: ИИ-генерация LLM</option>
+          </select>
+          <select id="benchResSel" style="flex: 0.9; min-width: 110px;">
+            <option value="1080p">1080p (FullHD)</option>
+            <option value="1440p">1440p (2K)</option>
+            <option value="4k">2160p (4K UHD)</option>
+          </select>
+          <select id="benchPresetSel" style="flex: 0.9; min-width: 115px;">
+            <option value="low">Графика: Низкие</option>
+            <option value="med">Графика: Средние</option>
+            <option value="high" selected>Графика: Высокие</option>
+            <option value="ultra">Графика: Ультра</option>
+          </select>
+          <select id="benchFgSel" style="flex: 0.85; min-width: 105px;">
+            <option value="1">FrameGen: Выкл</option>
+            <option value="2">FrameGen: x2</option>
+            <option value="3">FrameGen: x3</option>
+          </select>
+          <select id="benchDurSel" style="flex: 0.75; min-width: 85px;">
+            <option value="15">15 сек</option>
+            <option value="30">30 сек</option>
+            <option value="60">60 сек</option>
+          </select>
+          <label id="benchRtWrap" style="display:flex;align-items:center;gap:4px;font-size:12px;color:#cbd5e1;cursor:pointer;">
+            <input type="checkbox" id="benchRtChk" checked /> RTX
+          </label>
+          <button id="btnBenchRun" class="primary">▶ Запустить</button>
+        </div>
+
+        <div id="benchBanner" style="font-size:12px;color:#38bdf8;font-weight:700;">Готов к запуску...</div>
+        <canvas id="benchCanvas" width="640" height="190" style="width:100%;height:190px;background:#090d16;border:1px solid #1e293b;border-radius:6px;cursor:crosshair;"></canvas>
+
+        <div class="bench-metrics">
+          <div class="bm-item"><small id="bmFpsLbl">Кадры / Скорость</small><b id="bmFps" class="ok">—</b></div>
+          <div class="bm-item"><small>CPU / GPU Temp</small><b id="bmCpuT">—</b></div>
+          <div class="bm-item"><small>Кулеры / Шум СО</small><b id="bmNoise">—</b></div>
+          <div class="bm-item"><small>Питание / VRM</small><b id="bmPwr">—</b></div>
+        </div>
+
+        <div id="benchReport" class="bench-report"></div>
       </div>
     </div>
-  </div>
 
   <!-- Подключаем чистые модули строго по порядку зависимостей -->
   <script src="state.js"></script>

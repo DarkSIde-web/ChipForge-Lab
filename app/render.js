@@ -128,13 +128,10 @@ function renderLeftPanel(sim) {
     return;
   }
 
-  if (state.level === 0) {
-    p.append(el('div', 'sec-title', 'Габариты платы PCB (1 кл. = 5 мм)'));
-    const gSize = el('div', 'group');
-    addSlider(gSize, 'Ширина платы (X)', 20, 80, 2, state.pcbW, v => { state.pcbW = v; render(); });
-    addSlider(gSize, 'Высота платы (Y)', 20, 80, 2, state.pcbH, v => { state.pcbH = v; render(); });
-    p.append(gSize, el('div', 'sec-title', 'Компоненты платы'));
-
+if (state.level === 0) {
+  state.pcbW = Math.max(state.pcbW, 140);
+  state.pcbH = Math.max(state.pcbH, 100);
+  p.append(el('div', 'sec-title', 'Материнская плата (CAD • 1 кл. = 5 мм)'));
     const gTools = el('div', 'group');
     const addPcbTool = (key, title, sub) => {
       const b = el('button', 'pal-btn' + (state.pcbTool === key ? ' selected' : ''));
@@ -142,15 +139,83 @@ function renderLeftPanel(sim) {
       b.onclick = () => { state.pcbTool = key; render(); };
       gTools.append(b);
     };
-        addPcbTool('ram',    '1. Память (ОЗУ / VRAM)', 'ЛКМ по плате: установить чип/планку');
+    addPcbTool('ram',    '1. Память (ОЗУ / VRAM)', 'ЛКМ по плате: установить чип/планку');
     addPcbTool('vrm',    '2. Фаза питания VRM (2×2)', 'Питает ближайший сокет CPU / GPU');
     addPcbTool('socket', '3. Новый сокет (CPU / dGPU)', 'Многопроцессорная или гибридная плата');
-    addPcbTool('shape',  '4. Форма платы (Вырез / Кисть)', 'ЛКМ: нарастить плату • ПКМ: вырезать');
-    addPcbTool('choke', '5. Дроссель VRM (1×2)', 'Сглаживает пульсации тока (1 на фазу)');
-    addPcbTool('ssd',   '6. Накопитель SSD NVMe', '512 ГБ – 4 ТБ (PCIe 4.0 / 5.0)');
-    addPcbTool('wifi',  '7. Модуль Wi-Fi / BT', 'M.2 2230 или BGA (Wi-Fi 6E / Wi-Fi 7)');
+    addPcbTool('poly',   '4. Форма платы', 'ЛКМ: тянуть углы • ПКМ по линии: добавить точку');
+    addPcbTool('choke',  '5. Дроссель VRM (1×2)', 'Сглаживает пульсации тока (1 на фазу)');
+    addPcbTool('ssd',    '6. Накопитель SSD NVMe', '512 ГБ – 4 ТБ (PCIe 4.0 / 5.0)');
+    addPcbTool('wifi',   '7. Модуль Wi-Fi / BT', 'M.2 2230 или BGA (Wi-Fi 6E / Wi-Fi 7)');
+    addPcbTool('port',   '8. Порты I/O и Питание', 'DC-in, ATX, 12V-2x6, USB4, HDMI, LAN');
     p.append(gTools);
+    if (state.pcbTool === 'poly') {
+      ensurePcbPolygon();
+      p.append(el('div', 'sec-title', 'Редактор векторного контура'));
+      const gPoly = el('div', 'group');
+      const rMir = el('div', 'row');
+      const chkMir = el('input');
+      chkMir.type = 'checkbox';
+      chkMir.checked = !!state.polyMirrorX;
+      chkMir.onchange = () => { state.polyMirrorX = chkMir.checked; render(); };
+      rMir.append(el('span', '', 'Живое зеркало по оси X:'), chkMir);
+      gPoly.append(rMir);
 
+      const mirBtns = el('div', 'row');
+      const bL2R = el('button', '', 'Лево → Право');
+      bL2R.style.flex = '1';
+      bL2R.onclick = () => { mirrorPolygonHalf('leftToRight'); render(); };
+      const bR2L = el('button', '', 'Право → Лево');
+      bR2L.style.flex = '1';
+      bR2L.onclick = () => { mirrorPolygonHalf('rightToLeft'); render(); };
+      mirBtns.append(bL2R, bR2L);
+      gPoly.append(mirBtns);
+      const vIdx = state.selectedVertIdx;
+      if (vIdx >= 0 && vIdx < state.pcbPolygon.length) {
+        const v = state.pcbPolygon[vIdx];
+        addSlider(gPoly, 'Плавность угла #' + (vIdx + 1) + ' (Безье)', 0, 1, 0.05, v.curve || 0, val => {
+          v.curve = val;
+          if (state.polyMirrorX) {
+            const mIdx = findMirrorVertIdx(vIdx, getPolyCenterX());
+            if (mIdx !== -1) state.pcbPolygon[mIdx].curve = val;
+          }
+          syncPolygonToMask();
+          render();
+        });
+
+        const delPtBtn = el('button', 'danger', 'Удалить выбранную точку');
+        delPtBtn.onclick = () => {
+          if (state.pcbPolygon.length > 3) {
+            state.pcbPolygon.splice(vIdx, 1);
+            state.selectedVertIdx = -1;
+            syncPolygonToMask();
+            render();
+          }
+        };
+        gPoly.append(delPtBtn);
+      } else {
+        const tip = el('div', '', 'Кликните ЛКМ по любой синей точке на плате, чтобы скруглить её угол кривой Безье.');
+        tip.style.cssText = 'font-size:11px;color:#94a3b8;line-height:1.35;';
+        gPoly.append(tip);
+      }
+
+      const roundAllBtn = el('button', '', 'Скруглить все углы (0.6)');
+      roundAllBtn.onclick = () => {
+        state.pcbPolygon.forEach(pt => { pt.curve = 0.6; });
+        syncPolygonToMask();
+        render();
+      };
+
+      const resetPolyBtn = el('button', '', 'Сбросить контур в прямоугольник');
+      resetPolyBtn.onclick = () => {
+        state.pcbPolygon = null;
+        state.selectedVertIdx = -1;
+        ensurePcbPolygon();
+        render();
+      };
+
+      gPoly.append(roundAllBtn, resetPolyBtn);
+      p.append(gPoly);
+    }
     if (state.pcbTool === 'shape') {
       p.append(el('div', 'sec-title', 'Редактор контура платы'));
       const gSh = el('div', 'group');
@@ -172,6 +237,58 @@ function renderLeftPanel(sim) {
         }
         render();
       };
+    if (state.pcbTool === 'poly') {
+      ensurePcbPolygon();
+      p.append(el('div', 'sec-title', 'Редактор векторного контура'));
+      const gPoly = el('div', 'group');
+      const hint = el('div', '', 'ЛКМ по точке: тянуть • ПКМ по линии: добавить точку • ПКМ по точке: удалить');
+      hint.style.cssText = 'font-size:11px;color:#94a3b8;line-height:1.35;';
+      gPoly.append(hint);
+
+      const vIdx = state.selectedVertIdx;
+      if (vIdx >= 0 && vIdx < state.pcbPolygon.length) {
+        const v = state.pcbPolygon[vIdx];
+        addSlider(gPoly, 'Скругление вершины #' + (vIdx + 1) + ' (Безье)', 0, 1, 0.05, v.curve || 0, val => {
+          v.curve = val;
+          syncPolygonToMask();
+          render();
+        });
+      }
+
+      const resetPolyBtn = el('button', '', 'Сбросить контур в прямоугольник');
+        const addHoleBtn = el('button', '', '⭕ Добавить круглый вырез');
+      addHoleBtn.onclick = () => {
+        state.pcbHoles = state.pcbHoles || [];
+        state.pcbHoles.push({ id: 'h' + Date.now(), x: Math.round(state.pcbW / 2), y: Math.round(state.pcbH / 2), r: 3 });
+        syncPolygonToMask();
+        render();
+      };
+      gPoly.append(addHoleBtn);
+
+      if (state.pcbHoles && state.pcbHoles.length > 0) {
+        const lastH = state.pcbHoles[state.pcbHoles.length - 1];
+        addSlider(gPoly, 'Радиус последнего выреза (кл.)', 1, 15, 0.5, lastH.r, val => {
+          lastH.r = val;
+          syncPolygonToMask();
+          render();
+        });
+        const delHoleBtn = el('button', 'danger', 'Удалить последний вырез');
+        delHoleBtn.onclick = () => {
+          state.pcbHoles.pop();
+          syncPolygonToMask();
+          render();
+        };
+        gPoly.append(delHoleBtn);
+      }
+      resetPolyBtn.onclick = () => {
+        state.pcbPolygon = null;
+        state.selectedVertIdx = -1;
+        syncPolygonToMask();
+        render();
+      };
+      gPoly.append(resetPolyBtn);
+      p.append(gPoly);
+    }
 
       const btnL = el('button', '', 'Пресет: Г-образная (Ноутбук)');
       btnL.onclick = () => {
@@ -261,6 +378,15 @@ function renderLeftPanel(sim) {
       addSelect(gWf, 'Стандарт связи:', Object.entries(WIFI_DEFS).map(x => ({ v: x.at(0), t: x.at(1).name })), state.wifiGen || 'wifi7', v => { state.wifiGen = v; render(); });
       p.append(gWf);
     }
+if (state.pcbTool === 'port') {
+  p.append(el('div', 'sec-title', 'Порты I/O и Разъёмы питания'));
+  const gPt = el('div', 'group');
+  addSelect(gPt, 'Тип разъёма / порта:', Object.entries(PORT_DEFS).map(x => ({ v: x[0], t: x[1].name })), state.portType || 'dc_240', v => { state.portType = v; render(); });
+  const rotPt = el('button', '', 'Повернуть разъём (R): ' + (state.pcbRot ? 'Повёрнут' : 'Стандарт'));
+  rotPt.onclick = () => { state.pcbRot = !state.pcbRot; render(); };
+  gPt.append(rotPt, el('small', 'muted', 'Разъёмы питания задают потолок мощности (Вт), а порты I/O расходуют линии PCIe.'));
+  p.append(gPt);
+}
 
     return;
   }
@@ -268,6 +394,7 @@ function renderLeftPanel(sim) {
   if (state.level === -1) {
     p.append(el('div', 'sec-title', 'Зона корпуса вокруг платы'));
     const gZone = el('div', 'group');
+    addSlider(gZone, 'Лимит высоты отсека Z (мм)', 5, 160, 1, state.chassisZLimitMm || 14, v => { state.chassisZLimitMm = v; render(); });
     addSlider(gZone, 'Вылет за края платы (кл.)', 4, 20, 2, state.coolMargin, v => { state.coolMargin = v; render(); });
     p.append(gZone, el('div', 'sec-title', 'Инструменты системы охлаждения'));
 
@@ -293,6 +420,7 @@ function renderLeftPanel(sim) {
       gCfg.append(rot);
       addSlider(gCfg, 'Ширина меди (X)', 4, 36, 1, state.plateW, v => { state.plateW = v; render(); });
       addSlider(gCfg, 'Высота меди (Y)', 4, 36, 1, state.plateH, v => { state.plateH = v; render(); });
+      addSlider(gCfg, 'Толщина пятки Z (мм)', 1, 10, 0.5, state.plateZ || 2.5, v => { state.plateZ = v; render(); });
       addSelect(gCfg, 'Термоинтерфейс:', Object.entries(TIM_DEFS).map(x => ({ v: x.at(0), t: x.at(1).name })), state.plateTim, v => { state.plateTim = v; render(); });
     } else if (state.coolTool === 'pipe') {
       addSelect(gCfg, 'Диаметр трубки:', Array.of(
@@ -315,6 +443,7 @@ function renderLeftPanel(sim) {
       gCfg.append(rot);
       addSlider(gCfg, 'Ширина радиатора (X)', 3, 40, 1, state.radW, v => { state.radW = v; render(); });
       addSlider(gCfg, 'Толщина / Высота (Y)', 2, 16, 1, state.radH, v => { state.radH = v; render(); });
+      addSlider(gCfg, 'Высота рёбер Z (мм)', 4, 65, 1, state.radZ || 8, v => { state.radZ = v; render(); });
       addSelect(gCfg, 'Материал ребер:', Array.of({ v: 'alu', t: 'Алюминий' }, { v: 'copper', t: 'Медь (+22% отвод)' }), state.radMat, v => { state.radMat = v; render(); });
       addSlider(gCfg, 'Плотность ребер (FPI)', 12, 28, 2, state.radFpi, v => { state.radFpi = v; render(); });
 } else if (state.coolTool === 'fan') {
@@ -344,6 +473,7 @@ if (state.fanType === 'blower') {
 addSlider(gCfg, 'Длина сопла улитки (кл.)', 0, 10, 1, state.fanNozzle, v => { state.fanNozzle = v; render(); });
 }
 addSlider(gCfg, 'Размер кулера (X×Y)', 4, 22, 1, state.fanSize, v => { state.fanSize = v; render(); });
+addSlider(gCfg, 'Толщина кулера Z (мм)', 4, 30, 1, state.fanZ || 8, v => { state.fanZ = v; render(); });
 addSlider(gCfg, 'Обороты (%)', 30, 100, 5, state.fanRpm, v => { state.fanRpm = v; render(); });
 } else if (state.coolTool === 'spreader') {
 const rot = el('button', '', 'Повернуть пластину (R): ' + state.spreaderW + '×' + state.spreaderH);
@@ -351,6 +481,7 @@ rot.onclick = () => { const t = state.spreaderW; state.spreaderW = state.spreade
 gCfg.append(rot);
 addSlider(gCfg, 'Ширина пластины (X)', 2, 36, 1, state.spreaderW, v => { state.spreaderW = v; render(); });
 addSlider(gCfg, 'Высота пластины (Y)', 2, 36, 1, state.spreaderH, v => { state.spreaderH = v; render(); });
+addSlider(gCfg, 'Толщина пластины Z (мм)', 0.8, 6, 0.2, state.spreaderZ || 1.5, v => { state.spreaderZ = v; render(); });
 addSelect(gCfg, 'Материал пластины:', Array.of({ v: 'alu', t: 'Алюминий' }, { v: 'copper', t: 'Медь (+15% отвод)' }), state.spreaderMat, v => { state.spreaderMat = v; render(); });
 addSelect(gCfg, 'Термоинтерфейс:', Object.entries(PAD_DEFS).map(x => ({ v: x.at(0), t: x.at(1).name })), state.spreaderPad, v => { state.spreaderPad = v; render(); });
 } else if (state.coolTool === 'duct') {
@@ -402,7 +533,6 @@ function renderDieLevel(sim, wrap) {
   const step = px + 2;
   const board = el('div', 'substrate');
   board.style.gridTemplateColumns = 'repeat(' + c.w + ', ' + px + 'px)';
-
   for (let y = 0; y < c.h; y++) {
     for (let x = 0; x < c.w; x++) {
       const cell = el('div', 'cell');
@@ -428,7 +558,6 @@ function renderDieLevel(sim, wrap) {
       board.append(cell);
     }
   }
-
   c.blocks.forEach(b => {
     const def = getProp(BLOCK_DEFS, b.type) || BLOCK_DEFS.pcore;
     const br = cst && cst.blocks ? cst.blocks.get(b.id) : { p: 0, freq: 0, temp: 35 };
@@ -555,148 +684,128 @@ function renderSubstrateLevel(sim, wrap) {
 /* === УРОВЕНЬ 0: МАТЕРИНСКАЯ ПЛАТА PCB === */
 
 function renderPcbLevel(sim, wrap) {
-  ensurePcbMask();
-  document.getElementById('levelInfo').textContent = 'Уровень 0 • Плата PCB ' + state.pcbW + '×' + state.pcbH + ' (' + (state.pcbW * 5) + '×' + (state.pcbH * 5) + ' мм)';
-  document.getElementById('hintInfo').textContent = state.pcbTool === 'shape'
+ensurePcbMask();
+if (state.pcbW < 140) state.pcbW = 140;
+if (state.pcbH < 100) state.pcbH = 100;
+const pb = getPolyBounds();
+document.getElementById('levelInfo').textContent = 'Уровень 0 • Габариты платы: ' + pb.wMm + '×' + pb.hMm + ' мм (' + pb.wCells + '×' + pb.hCells + ' кл.) • Лист: ' + (state.pcbW * 5) + '×' + (state.pcbH * 5) + ' мм';
+document.getElementById('hintInfo').textContent = state.pcbTool === 'shape'
     ? 'Зажмите ЛКМ и ведите мышью: добавить текстолит • Зажмите ПКМ и ведите мышью: вырезать плату'
     : 'ЛКМ: поставить элемент • Двойной клик по сокету: внутрь (Ур. 1) • Зажать ЛКМ: двигать • ПКМ: удалить';
-
-  const maxDim = Math.max(state.pcbW, state.pcbH);
-  const px = maxDim <= 34 ? 22 : maxDim <= 55 ? 16 : maxDim <= 80 ? 13 : 10;
+  const px = 14;
   const step = px + 2;
 
-  const board = el('div', 'substrate');
-  board.style.background = 'transparent';
-  board.style.border = '1px dashed #334155';
-  board.style.gridTemplateColumns = 'repeat(' + state.pcbW + ', ' + px + 'px)';
+const board = el('div', 'substrate');
+  board.style.cssText = 'display:block;flex-shrink:0;position:relative;width:' + (state.pcbW * step + 12) + 'px;height:' + (state.pcbH * step + 12) + 'px;border:1px solid #1e293b;background-color:#070b12;' +
+  'background-image:linear-gradient(to right, rgba(255,255,255,0.045) 1px, transparent 1px),linear-gradient(to bottom, rgba(255,255,255,0.045) 1px, transparent 1px);' +
+  'background-size:' + step + 'px ' + step + 'px;background-position:6px 6px;';
 
-  for (let y = 0; y < state.pcbH; y++) {
-    for (let x = 0; x < state.pcbW; x++) {
-      const cell = el('div', 'cell');
-      cell.style.width = px + 'px';
-      cell.style.height = px + 'px';
+  board.onclick = e => {
+    if (state.pcbTool === 'poly' || state.pcbTool === 'shape') return;
+    const rect = board.getBoundingClientRect();
+    const x = Math.floor((((e.clientX - rect.left) / (state.zoom || 1)) - 6) / step);
+    const y = Math.floor((((e.clientY - rect.top) / (state.zoom || 1)) - 6) / step);
+    if (x < 0 || x >= state.pcbW || y < 0 || y >= state.pcbH) return;
 
-      const isSolid = state.pcbMask[y][x] === 1;
-      cell.style.background = isSolid ? '#0e1f18' : 'rgba(255, 255, 255, 0.015)';
-      cell.style.borderColor = isSolid ? '#10b981' : 'rgba(255, 255, 255, 0.04)';
+    if (state.pcbTool === 'ram') {
+      const fDef = getProp(RAM_FORMS, state.ramForm) || RAM_FORMS.lp_bga;
+      const w = state.pcbRot ? fDef.h : fDef.w;
+      const h = state.pcbRot ? fDef.w : fDef.h;
+      if (!isPcbRectValid(x, y, w, h)) return;
+      const cand = { x, y, w, h };
+      if (state.sockets.some(s => rectsOverlap(cand, { x: s.x, y: s.y, w: s.subW, h: s.subH }))) return;
+      if (state.ramChips.some(m => rectsOverlap(cand, { x: m.x, y: m.y, w: m.w || 2, h: m.h || 2 }))) return;
+      if (state.vrmBlocks.some(v => rectsOverlap(cand, { x: v.x, y: v.y, w: 2, h: 2 }))) return;
+      if ((state.chokes || Array.of()).some(c => rectsOverlap(cand, { x: c.x, y: c.y, w: c.w || 1, h: c.h || 2 }))) return;
+      if ((state.ssds || Array.of()).some(sd => rectsOverlap(cand, { x: sd.x, y: sd.y, w: sd.w || 2, h: sd.h || 6 }))) return;
 
-      cell.oncontextmenu = e => {
-        if (state.pcbTool === 'shape') {
-          e.preventDefault();
-          paintPcbShape(x, y, 0);
-          render();
-        }
+      state.ramChips.push({
+        id: 'm' + Date.now(), x, y, w, h,
+        form: state.ramForm || 'lp_bga',
+        capGB: fDef.gpu ? (state.vramCapGB || fDef.defGB) : (state.sysRamCapGB || fDef.defGB),
+        memKey: fDef.gpu ? (state.vramType || 'gddr7') : (state.sysRamType || 'lpddr5x')
+      });
+      render();
+    } else if (state.pcbTool === 'vrm') {
+      if (!isPcbRectValid(x, y, 2, 2)) return;
+      const cand = { x, y, w: 2, h: 2 };
+      if (state.sockets.some(s => rectsOverlap(cand, { x: s.x, y: s.y, w: s.subW, h: s.subH }))) return;
+      if (state.ramChips.some(m => rectsOverlap(cand, { x: m.x, y: m.y, w: m.w || 2, h: m.h || 2 }))) return;
+      if (state.vrmBlocks.some(v => rectsOverlap(cand, { x: v.x, y: v.y, w: 2, h: 2 }))) return;
+      state.vrmBlocks.push({ id: 'v' + Date.now(), x, y, vtype: state.vrmType || 'drmos' });
+      render();
+    } else if (state.pcbTool === 'socket') {
+      if (!isPcbRectValid(x, y, 8, 8)) return;
+      const cand = { x, y, w: 8, h: 8 };
+      if (state.sockets.some(s => rectsOverlap(cand, { x: s.x, y: s.y, w: s.subW, h: s.subH }))) return;
+      if (state.ramChips.some(m => rectsOverlap(cand, { x: m.x, y: m.y, w: m.w || 2, h: m.h || 2 }))) return;
+      if (state.vrmBlocks.some(v => rectsOverlap(cand, { x: v.x, y: v.y, w: 2, h: 2 }))) return;
+
+      const ns = {
+        id: 's' + Date.now(), name: 'SOCK-' + state.sockets.length, role: 'cpu',
+        x, y, subW: 8, subH: 8, interconnect: 'mono',
+        sockLimitEnabled: false, sockPowerLimit: 125,
+        chiplets: Array.of({ id: 'c' + Date.now(), name: 'DIE-0', x: 1, y: 1, w: 6, h: 6, node: 3, arch: 'x86', plEnabled: false, powerLimit: 65, blocks: Array.of() })
       };
-
-      cell.onmouseenter = e => {
-        if (state.pcbTool === 'shape' && e.buttons === 1) {
-          paintPcbShape(x, y, 1);
-          render();
-        } else if (state.pcbTool === 'shape' && e.buttons === 2) {
-          paintPcbShape(x, y, 0);
-          render();
-        }
-      };
-
-      cell.onclick = () => {
-        if (state.pcbTool === 'shape') {
-          paintPcbShape(x, y, 1);
-          render();
-        } else if (state.pcbTool === 'ram') {
-          const fDef = getProp(RAM_FORMS, state.ramForm) || RAM_FORMS.lp_bga;
-          const w = state.pcbRot ? fDef.h : fDef.w;
-          const h = state.pcbRot ? fDef.w : fDef.h;
-          if (!isPcbRectValid(x, y, w, h)) return;
-          const cand = { x, y, w, h };
-          if (state.sockets.some(s => rectsOverlap(cand, { x: s.x, y: s.y, w: s.subW, h: s.subH }))) return;
-          if (state.ramChips.some(m => rectsOverlap(cand, { x: m.x, y: m.y, w: m.w || 2, h: m.h || 2 }))) return;
-          if (state.vrmBlocks.some(v => rectsOverlap(cand, { x: v.x, y: v.y, w: 2, h: 2 }))) return;
-          if ((state.chokes || Array.of()).some(c => rectsOverlap(cand, { x: c.x, y: c.y, w: c.w || 1, h: c.h || 2 }))) return;
-          if ((state.ssds || Array.of()).some(sd => rectsOverlap(cand, { x: sd.x, y: sd.y, w: sd.w || 2, h: sd.h || 6 }))) return;
-
-          state.ramChips.push({
-            id: 'm' + Date.now(), x, y, w, h,
-            form: state.ramForm || 'lp_bga',
-            capGB: fDef.gpu ? (state.vramCapGB || fDef.defGB) : (state.sysRamCapGB || fDef.defGB),
-            memKey: fDef.gpu ? (state.vramType || 'gddr7') : (state.sysRamType || 'lpddr5x')
-          });
-          render();
-        } else if (state.pcbTool === 'vrm') {
-          if (!isPcbRectValid(x, y, 2, 2)) return;
-          const cand = { x, y, w: 2, h: 2 };
-          if (state.sockets.some(s => rectsOverlap(cand, { x: s.x, y: s.y, w: s.subW, h: s.subH }))) return;
-          if (state.ramChips.some(m => rectsOverlap(cand, { x: m.x, y: m.y, w: m.w || 2, h: m.h || 2 }))) return;
-          if (state.vrmBlocks.some(v => rectsOverlap(cand, { x: v.x, y: v.y, w: 2, h: 2 }))) return;
-          state.vrmBlocks.push({ id: 'v' + Date.now(), x, y, vtype: state.vrmType || 'drmos' });
-          render();
-        } else if (state.pcbTool === 'socket') {
-          if (!isPcbRectValid(x, y, 8, 8)) return;
-          const cand = { x, y, w: 8, h: 8 };
-          if (state.sockets.some(s => rectsOverlap(cand, { x: s.x, y: s.y, w: s.subW, h: s.subH }))) return;
-          if (state.ramChips.some(m => rectsOverlap(cand, { x: m.x, y: m.y, w: m.w || 2, h: m.h || 2 }))) return;
-          if (state.vrmBlocks.some(v => rectsOverlap(cand, { x: v.x, y: v.y, w: 2, h: 2 }))) return;
-
-          const ns = {
-            id: 's' + Date.now(), name: 'SOCK-' + state.sockets.length, role: 'cpu',
-            x, y, subW: 8, subH: 8, interconnect: 'mono',
-            sockLimitEnabled: false, sockPowerLimit: 125,
-            chiplets: Array.of({ id: 'c' + Date.now(), name: 'DIE-0', x: 1, y: 1, w: 6, h: 6, node: 3, arch: 'x86', plEnabled: false, powerLimit: 65, blocks: Array.of() })
-          };
-          state.sockets.push(ns);
-          state.selectedSocketId = ns.id;
-          state.selectedChipletId = ns.chiplets[0].id;
-          render();
-
-            } else if (state.pcbTool === 'choke') {
-          const cw = state.pcbRot ? 2 : 1;
-          const ch = state.pcbRot ? 1 : 2;
-          if (!isPcbRectValid(x, y, cw, ch)) return;
-          const cand = { x, y, w: cw, h: ch };
-          if (state.sockets.some(s => rectsOverlap(cand, { x: s.x, y: s.y, w: s.subW, h: s.subH }))) return;
-          if (state.ramChips.some(m => rectsOverlap(cand, { x: m.x, y: m.y, w: m.w || 2, h: m.h || 2 }))) return;
-          if (state.vrmBlocks.some(v => rectsOverlap(cand, { x: v.x, y: v.y, w: 2, h: 2 }))) return;
-          if ((state.chokes || Array.of()).some(c => rectsOverlap(cand, { x: c.x, y: c.y, w: c.w || 1, h: c.h || 2 }))) return;
-          if ((state.ssds || Array.of()).some(sd => rectsOverlap(cand, { x: sd.x, y: sd.y, w: sd.w || 2, h: sd.h || 6 }))) return;
-
-          state.chokes = state.chokes || Array.of();
-          state.chokes.push({ id: 'ch' + Date.now(), x, y, w: cw, h: ch });
-          render();
-        } else if (state.pcbTool === 'ssd') {
-          const fDef = getProp(SSD_FORMS, state.ssdForm || 'm2_2280') || SSD_FORMS.m2_2280;
-          const sw = state.pcbRot ? fDef.h : fDef.w;
-          const sh = state.pcbRot ? fDef.w : fDef.h;
-          if (!isPcbRectValid(x, y, sw, sh)) return;
-          const cand = { x, y, w: sw, h: sh };
-          if (state.sockets.some(s => rectsOverlap(cand, { x: s.x, y: s.y, w: s.subW, h: s.subH }))) return;
-          if (state.ramChips.some(m => rectsOverlap(cand, { x: m.x, y: m.y, w: m.w || 2, h: m.h || 2 }))) return;
-          if (state.vrmBlocks.some(v => rectsOverlap(cand, { x: v.x, y: v.y, w: 2, h: 2 }))) return;
-          if ((state.chokes || Array.of()).some(c => rectsOverlap(cand, { x: c.x, y: c.y, w: c.w || 1, h: c.h || 2 }))) return;
-          if ((state.ssds || Array.of()).some(sd => rectsOverlap(cand, { x: sd.x, y: sd.y, w: sd.w || 2, h: sd.h || 6 }))) return;
-
-          state.ssds = state.ssds || Array.of();
-          state.ssds.push({ id: 'ssd' + Date.now(), x, y, w: sw, h: sh, form: state.ssdForm || 'm2_2280', capGB: state.ssdCapGB || 1024, gen: state.ssdGen || 5 });
-          render();
-        } else if (state.pcbTool === 'wifi') {
-          const fDef = getProp(WIFI_FORMS, state.wifiForm || 'm2_2230') || WIFI_FORMS.m2_2230;
-          const ww = state.pcbRot ? fDef.h : fDef.w;
-          const wh = state.pcbRot ? fDef.w : fDef.h;
-          if (!isPcbRectValid(x, y, ww, wh)) return;
-          const cand = { x, y, w: ww, h: wh };
-          if (state.sockets.some(s => rectsOverlap(cand, { x: s.x, y: s.y, w: s.subW, h: s.subH }))) return;
-          if (state.ramChips.some(m => rectsOverlap(cand, { x: m.x, y: m.y, w: m.w || 2, h: m.h || 2 }))) return;
-          if (state.vrmBlocks.some(v => rectsOverlap(cand, { x: v.x, y: v.y, w: 2, h: 2 }))) return;
-          if ((state.chokes || Array.of()).some(c => rectsOverlap(cand, { x: c.x, y: c.y, w: c.w || 1, h: c.h || 2 }))) return;
-          if ((state.ssds || Array.of()).some(sd => rectsOverlap(cand, { x: sd.x, y: sd.y, w: sd.w || 4, h: sd.h || 16 }))) return;
-          if ((state.wifis || Array.of()).some(wf => rectsOverlap(cand, { x: wf.x, y: wf.y, w: wf.w || 4, h: wf.h || 6 }))) return;
-
-          state.wifis = state.wifis || Array.of();
-          state.wifis.push({ id: 'wf' + Date.now(), x, y, w: ww, h: wh, form: state.wifiForm || 'm2_2230', gen: state.wifiGen || 'wifi7' });
-          render();
-        }
-      };
-      board.append(cell);
+      state.sockets.push(ns);
+      state.selectedSocketId = ns.id;
+      state.selectedChipletId = ns.chiplets[0].id;
+      render();
+    } else if (state.pcbTool === 'choke') {
+      const cw = state.pcbRot ? 2 : 1;
+      const ch = state.pcbRot ? 1 : 2;
+      if (!isPcbRectValid(x, y, cw, ch)) return;
+      const cand = { x, y, w: cw, h: ch };
+      if (state.sockets.some(s => rectsOverlap(cand, { x: s.x, y: s.y, w: s.subW, h: s.subH }))) return;
+      if (state.ramChips.some(m => rectsOverlap(cand, { x: m.x, y: m.y, w: m.w || 2, h: m.h || 2 }))) return;
+      if (state.vrmBlocks.some(v => rectsOverlap(cand, { x: v.x, y: v.y, w: 2, h: 2 }))) return;
+      if ((state.chokes || Array.of()).some(c => rectsOverlap(cand, { x: c.x, y: c.y, w: c.w || 1, h: c.h || 2 }))) return;
+      if ((state.ssds || Array.of()).some(sd => rectsOverlap(cand, { x: sd.x, y: sd.y, w: sd.w || 2, h: sd.h || 6 }))) return;
+      state.chokes = state.chokes || Array.of();
+      state.chokes.push({ id: 'ch' + Date.now(), x, y, w: cw, h: ch });
+      render();
+    } else if (state.pcbTool === 'ssd') {
+      const fDef = getProp(SSD_FORMS, state.ssdForm || 'm2_2280') || SSD_FORMS.m2_2280;
+      const sw = state.pcbRot ? fDef.h : fDef.w;
+      const sh = state.pcbRot ? fDef.w : fDef.h;
+      if (!isPcbRectValid(x, y, sw, sh)) return;
+      const cand = { x, y, w: sw, h: sh };
+      if (state.sockets.some(s => rectsOverlap(cand, { x: s.x, y: s.y, w: s.subW, h: s.subH }))) return;
+      if (state.ramChips.some(m => rectsOverlap(cand, { x: m.x, y: m.y, w: m.w || 2, h: m.h || 2 }))) return;
+      if (state.vrmBlocks.some(v => rectsOverlap(cand, { x: v.x, y: v.y, w: 2, h: 2 }))) return;
+      if ((state.chokes || Array.of()).some(c => rectsOverlap(cand, { x: c.x, y: c.y, w: c.w || 1, h: c.h || 2 }))) return;
+      if ((state.ssds || Array.of()).some(sd => rectsOverlap(cand, { x: sd.x, y: sd.y, w: sd.w || 2, h: sd.h || 6 }))) return;
+      state.ssds = state.ssds || Array.of();
+      state.ssds.push({ id: 'ssd' + Date.now(), x, y, w: sw, h: sh, form: state.ssdForm || 'm2_2280', capGB: state.ssdCapGB || 1024, gen: state.ssdGen || 5 });
+      render();
+    } else if (state.pcbTool === 'wifi') {
+      const fDef = getProp(WIFI_FORMS, state.wifiForm || 'm2_2230') || WIFI_FORMS.m2_2230;
+      const ww = state.pcbRot ? fDef.h : fDef.w;
+      const wh = state.pcbRot ? fDef.w : fDef.h;
+      if (!isPcbRectValid(x, y, ww, wh)) return;
+      const cand = { x, y, w: ww, h: wh };
+      if (state.sockets.some(s => rectsOverlap(cand, { x: s.x, y: s.y, w: s.subW, h: s.subH }))) return;
+      if (state.ramChips.some(m => rectsOverlap(cand, { x: m.x, y: m.y, w: m.w || 2, h: m.h || 2 }))) return;
+      if (state.vrmBlocks.some(v => rectsOverlap(cand, { x: v.x, y: v.y, w: 2, h: 2 }))) return;
+      if ((state.chokes || Array.of()).some(c => rectsOverlap(cand, { x: c.x, y: c.y, w: c.w || 1, h: c.h || 2 }))) return;
+      if ((state.ssds || Array.of()).some(sd => rectsOverlap(cand, { x: sd.x, y: sd.y, w: sd.w || 4, h: sd.h || 16 }))) return;
+      if ((state.wifis || Array.of()).some(wf => rectsOverlap(cand, { x: wf.x, y: wf.y, w: wf.w || 4, h: wf.h || 6 }))) return;
+      state.wifis = state.wifis || Array.of();
+      state.wifis.push({ id: 'wf' + Date.now(), x, y, w: ww, h: wh, form: state.wifiForm || 'm2_2230', gen: state.wifiGen || 'wifi7' });
+      render();
+        } else if (state.pcbTool === 'port') {
+      const def = getProp(PORT_DEFS, state.portType || 'dc_240') || PORT_DEFS.dc_240;
+      const pw = state.pcbRot ? def.h : def.w;
+      const ph = state.pcbRot ? def.w : def.h;
+      if (!isPcbRectValid(x, y, pw, ph)) return;
+      const cand = { x, y, w: pw, h: ph };
+      if (state.sockets.some(s => rectsOverlap(cand, { x: s.x, y: s.y, w: s.subW, h: s.subH }))) return;
+      if ((state.ports || []).some(pt => rectsOverlap(cand, { x: pt.x, y: pt.y, w: pt.w, h: pt.h }))) return;
+      state.ports = state.ports || [];
+      state.ports.push({ id: 'pt' + Date.now(), x, y, w: pw, h: ph, ptype: state.portType || 'dc_240' });
+      render();
     }
-  }
+  };
 
   // Линии дорожек памяти до сокетов
   sim.traceDetails.forEach(td => {
@@ -946,20 +1055,203 @@ box.oncontextmenu = e => {
     );
     board.append(box);
   });
+    // Разъёмы питания и порты ввода-вывода I/O
+  (sim.portDetails || []).forEach(pd => {
+    const rawPt = (state.ports || []).find(p => p.id === pd.id);
+    const box = el('div', 'block-item ' + (pd.cls || 'b-io'));
+    box.style.cssText = 'left:' + (6 + pd.x * step) + 'px;top:' + (6 + pd.y * step) + 'px;width:' + (pd.w * step - 2) + 'px;height:' + (pd.h * step - 2) + 'px;z-index:6;';
+    const bLbl = el('b', '', pd.tag); bLbl.style.fontSize = '8px';
+    const subTxt = (pd.kind === 'pwr' ? (pd.pwrW + 'Вт') : (pd.pcie > 0 ? ('x' + pd.pcie) : 'DP/HDMI')) + ' • ' + pd.temp + '°';
+    const sLbl = el('span', pd.temp >= 85 ? 'hot' : '', subTxt); sLbl.style.fontSize = '7px';
+    if (state.heatmapMode) { box.style.background = heatCol(pd.temp, 0.85); box.style.borderColor = '#fff'; }
+    box.append(bLbl, sLbl);
+
+    box.oncontextmenu = e => {
+      e.preventDefault();
+      state.ports = (state.ports || []).filter(p => p.id !== pd.id);
+      render();
+    };
+
+    makeDraggable(box, rawPt, pd.w, pd.h, state.pcbW, state.pcbH, step,
+      (nx, ny) => isPcbRectValid(nx, ny, pd.w, pd.h),
+      (nx, ny) => { if (rawPt) { rawPt.x = nx; rawPt.y = ny; } }
+    );
+    board.append(box);
+  });
+
+  // Векторная форма платы и перетаскиваемые точки по углам
+  ensurePcbPolygon();
+  if (state.pcbPolygon) {
+    const isEdit = state.pcbTool === 'poly';
+    const polyCanvas = el('canvas');
+    polyCanvas.width = state.pcbW * step;
+    polyCanvas.height = state.pcbH * step;
+    polyCanvas.style.cssText = 'position:absolute;left:6px;top:6px;display:block;pointer-events:' + (isEdit ? 'auto' : 'none') + ';z-index:' + (isEdit ? '30' : '1') + ';';
+    const pctx = polyCanvas.getContext('2d');
+
+    const redrawPolyCanvas = () => {
+      pctx.clearRect(0, 0, polyCanvas.width, polyCanvas.height);
+      const curPb = getPolyBounds();
+      const smooth = samplePolygonPoints(state.pcbPolygon);
+
+      if (smooth.length >= 3) {
+        pctx.beginPath();
+        pctx.moveTo(smooth[0].x * step, smooth[0].y * step);
+        for (let i = 1; i < smooth.length; i++) pctx.lineTo(smooth[i].x * step, smooth[i].y * step);
+        pctx.closePath();
+
+        pctx.fillStyle = isEdit ? 'rgba(56, 189, 248, 0.16)' : 'rgba(16, 185, 129, 0.15)';
+        pctx.fill();
+
+        pctx.strokeStyle = isEdit ? '#38bdf8' : '#10b981';
+        pctx.lineWidth = isEdit ? 2.5 : 2;
+        pctx.stroke();
+      }
+
+      (state.pcbHoles || []).forEach(h => {
+        pctx.beginPath();
+        pctx.arc(h.x * step, h.y * step, h.r * step, 0, Math.PI * 2);
+        pctx.fillStyle = '#070b12';
+        pctx.fill();
+        pctx.strokeStyle = isEdit ? '#f43f5e' : '#10b981';
+        pctx.lineWidth = 2;
+        pctx.stroke();
+      });
+
+      if (isEdit) {
+        pctx.save();
+        pctx.setLineDash([4, 4]);
+        pctx.strokeStyle = 'rgba(148, 163, 184, 0.45)';
+        pctx.lineWidth = 1;
+        pctx.strokeRect(curPb.minX * step, curPb.minY * step, (curPb.maxX - curPb.minX) * step, (curPb.maxY - curPb.minY) * step);
+        pctx.setLineDash([]);
+        pctx.fillStyle = '#94a3b8';
+        pctx.font = 'bold 11px sans-serif';
+        pctx.fillText(curPb.wMm + ' × ' + curPb.hMm + ' мм', curPb.minX * step + 4, Math.max(12, curPb.minY * step - 5));
+        pctx.restore();
+
+        if (state.polyMirrorX) {
+          const cx = getPolyCenterX() * step;
+          pctx.save();
+          pctx.setLineDash([6, 4]);
+          pctx.beginPath();
+          pctx.moveTo(cx, 0);
+          pctx.lineTo(cx, state.pcbH * step);
+          pctx.strokeStyle = 'rgba(251, 191, 36, 0.65)';
+          pctx.lineWidth = 1.5;
+          pctx.stroke();
+          pctx.restore();
+        }
+
+        state.pcbPolygon.forEach((pt, idx) => {
+          const cx = pt.x * step, cy = pt.y * step;
+          const isSel = idx === state.selectedVertIdx;
+          pctx.beginPath();
+          pctx.arc(cx, cy, isSel ? 8 : 6.5, 0, Math.PI * 2);
+          pctx.fillStyle = isSel ? '#fbbf24' : '#38bdf8';
+          pctx.fill();
+          pctx.lineWidth = 2;
+          pctx.strokeStyle = '#ffffff';
+          pctx.stroke();
+        });
+      }
+    };
+
+    redrawPolyCanvas();
+
+    if (isEdit) {
+      polyCanvas.onmousedown = e => {
+        if (e.button !== 0) return;
+        e.stopPropagation();
+        const rect = polyCanvas.getBoundingClientRect();
+        const zoom = state.zoom || 1;
+        const gx = ((e.clientX - rect.left) / zoom) / step;
+        const gy = ((e.clientY - rect.top) / zoom) / step;
+        const hit = state.pcbPolygon.findIndex(pt => Math.hypot(pt.x - gx, pt.y - gy) < 1.3);
+        if (hit === -1) return;
+
+        state.selectedVertIdx = hit;
+        const cxMirror = getPolyCenterX();
+        const mirrorHit = state.polyMirrorX ? findMirrorVertIdx(hit, cxMirror) : -1;
+        redrawPolyCanvas();
+
+        const onMove = mv => {
+          const nx = Math.max(0, Math.min(state.pcbW, Math.round((((mv.clientX - rect.left) / zoom) / step) * 2) / 2));
+          const ny = Math.max(0, Math.min(state.pcbH, Math.round((((mv.clientY - rect.top) / zoom) / step) * 2) / 2));
+          state.pcbPolygon[hit].x = nx;
+          state.pcbPolygon[hit].y = ny;
+          if (mirrorHit !== -1) {
+            state.pcbPolygon[mirrorHit].x = Math.max(0, Math.min(state.pcbW, cxMirror * 2 - nx));
+            state.pcbPolygon[mirrorHit].y = ny;
+          }
+          // Рисуем ТОЛЬКО контур на canvas без тяжелого пересчета всей физики!
+          redrawPolyCanvas();
+        };
+
+        const onUp = () => {
+          window.removeEventListener('mousemove', onMove);
+          window.removeEventListener('mouseup', onUp);
+          syncPolygonToMask();
+          render();
+        };
+        window.addEventListener('mousemove', onMove);
+        window.addEventListener('mouseup', onUp);
+      };
+
+      polyCanvas.oncontextmenu = e => {
+        e.preventDefault();
+        const rect = polyCanvas.getBoundingClientRect();
+        const zoom = state.zoom || 1;
+        const gx = ((e.clientX - rect.left) / zoom) / step;
+        const gy = ((e.clientY - rect.top) / zoom) / step;
+
+        const hitV = state.pcbPolygon.findIndex(pt => Math.hypot(pt.x - gx, pt.y - gy) < 1.3);
+        if (hitV !== -1) {
+          if (state.pcbPolygon.length > 3) {
+            state.pcbPolygon.splice(hitV, 1);
+            state.selectedVertIdx = -1;
+            syncPolygonToMask();
+            render();
+          }
+          return;
+        }
+
+        const n = state.pcbPolygon.length;
+        let bestEdge = -1, bestDist = 1.4;
+        for (let i = 0; i < n; i++) {
+          const a = state.pcbPolygon[i], b = state.pcbPolygon[(i + 1) % n];
+          const d = distToSegment(gx, gy, a.x, a.y, b.x, b.y);
+          if (d < bestDist) { bestDist = d; bestEdge = i; }
+        }
+        if (bestEdge !== -1) {
+          const nx = Math.round(gx * 2) / 2, ny = Math.round(gy * 2) / 2;
+          state.pcbPolygon.splice(bestEdge + 1, 0, { x: nx, y: ny, curve: 0 });
+          state.selectedVertIdx = bestEdge + 1;
+          syncPolygonToMask();
+          render();
+        }
+      };
+    }
+
+    board.append(polyCanvas);
+  }
 }
 /* === УРОВЕНЬ -1: КОНСТРУКТОР СИСТЕМЫ ОХЛАЖДЕНИЯ (СО) === */
 function renderCoolingLevel(sim, wrap) {
   ensurePcbMask();
-const m = state.coolMargin || 6;
-const gridW = state.pcbW + m * 2;
-const gridH = state.pcbH + m * 2;
+const cz = getCoolZoneBounds();
+const m = cz.m;
+const ox = cz.ox;
+const oy = cz.oy;
+const gridW = cz.gridW;
+const gridH = cz.gridH;
 const perf = sim.coolingPerf;
 document.getElementById('levelInfo').textContent = 'Уровень -1 • Корпус ' + gridW + '×' + gridH + ' • Отвод СО: ' + perf.effectiveCoolingW + ' Вт (Радиаторы: ' + perf.totalRadWatts + ' Вт | Трубки: ' + perf.connectedPipeWatts + ' Вт)';
 document.getElementById('hintInfo').textContent = state.coolTool === 'pipe'
 ? 'ЛКМ: узел изгиба трубки • ПКМ или Enter: завершить трубку • Тяните белые точки или любые элементы СО мышью'
 : 'Зажмите ЛКМ на элементе чтобы перетащить • Клик по кулеру: +15% оборотов • ПКМ: удалить';
 const maxDim = Math.max(gridW, gridH);
-const px = maxDim <= 42 ? 18 : maxDim <= 65 ? 14 : maxDim <= 90 ? 11 : 9;
+const px = 14;
 const step = px + 2;
 const board = el('div', 'substrate');
 board.style.background = state.heatmapMode ? '#0d1117' : '#09111a';
@@ -972,6 +1264,19 @@ return st && st.pipeHotTemp > 42;
 const radList = (state.coolRads || Array.of()).map(rad => {
 const fillRatio = (perf.radPipeFillPct.get(rad.id) || 0) / 100;
 let maxPipeT = 35;
+(state.coolSpreaders || Array.of()).forEach(sp => {
+  if (Math.min(rad.x + rad.w, sp.x + sp.w) >= Math.max(rad.x, sp.x) &&
+      Math.min(rad.y + rad.h, sp.y + sp.h) >= Math.max(rad.y, sp.y)) {
+    const spHot = Math.max(sim.maxRamTemp || 35, sim.maxVrmTemp || 35, sim.maxPkgTemp || 35);
+    if (spHot > maxPipeT) maxPipeT = spHot;
+  }
+});
+(state.coolPlates || Array.of()).forEach(pl => {
+  if (Math.min(rad.x + rad.w, pl.x + pl.w) >= Math.max(rad.x, pl.x) &&
+      Math.min(rad.y + rad.h, pl.y + pl.h) >= Math.max(rad.y, pl.y)) {
+    if ((sim.maxPkgTemp || 35) > maxPipeT) maxPipeT = sim.maxPkgTemp;
+  }
+});
 hotPipes.forEach(hp => {
 const st = perf.pipeStats.get(hp.id);
 const pts = hp.pts || Array.of();
@@ -1004,7 +1309,8 @@ const maxActiveRadT = radList.reduce((acc, r) => Math.max(acc, r.t), 35);
 
   for (let y = 0; y < gridH; y++) {
     for (let x = 0; x < gridW; x++) {
-      const onPcb = x >= m && x < m + state.pcbW && y >= m && y < m + state.pcbH && state.pcbMask[y - m][x - m] === 1;
+      const pxIdx = x - m + ox, pyIdx = y - m + oy;
+      const onPcb = pxIdx >= 0 && pxIdx < state.pcbW && pyIdx >= 0 && pyIdx < state.pcbH && state.pcbMask[pyIdx][pxIdx] === 1;
       const rx = x * step, ry = y * step, rw = px, rh = px;
 
       if (!state.heatmapMode) {
@@ -1022,7 +1328,7 @@ const maxActiveRadT = radList.reduce((acc, r) => Math.max(acc, r.t), 35);
             c.blocks.forEach(b => {
               const br = cst && cst.blocks ? cst.blocks.get(b.id) : null;
               if (!br || br.temp < 45) return;
-              const bx = s.x + c.x + b.x + m, by = s.y + c.y + b.y + m;
+              const bx = s.x + c.x + b.x - ox + m, by = s.y + c.y + b.y - oy + m;
               const dx = Math.max(0, Math.max(bx - (x + 0.5), (x + 0.5) - (bx + b.w)));
               const dy = Math.max(0, Math.max(by - (y + 0.5), (y + 0.5) - (by + b.h)));
               const sp = br.temp - Math.hypot(dx, dy) * 6.5;
@@ -1032,7 +1338,7 @@ const maxActiveRadT = radList.reduce((acc, r) => Math.max(acc, r.t), 35);
         });
 
         sim.vrmDetails.forEach(vd => {
-          const vx = vd.x + m, vy = vd.y + m;
+          const vx = vd.x - ox + m, vy = vd.y - oy + m;
           const dx = Math.max(0, Math.max(vx - (x + 0.5), (x + 0.5) - (vx + 2)));
           const dy = Math.max(0, Math.max(vy - (y + 0.5), (y + 0.5) - (vy + 2)));
           const sp = vd.temp - Math.hypot(dx, dy) * 7.0;
@@ -1040,7 +1346,7 @@ const maxActiveRadT = radList.reduce((acc, r) => Math.max(acc, r.t), 35);
         });
 
         sim.traceDetails.forEach(td => {
-          const tx = td.x + m, ty = td.y + m;
+          const tx = td.x - ox + m, ty = td.y - oy + m;
           const dx = Math.max(0, Math.max(tx - (x + 0.5), (x + 0.5) - (tx + td.w)));
           const dy = Math.max(0, Math.max(ty - (y + 0.5), (y + 0.5) - (ty + td.h)));
           const sp = td.rTemp - Math.hypot(dx, dy) * 7.5;
@@ -1048,7 +1354,7 @@ const maxActiveRadT = radList.reduce((acc, r) => Math.max(acc, r.t), 35);
         });
 
         (sim.ssdDetails || Array.of()).forEach(sd => {
-          const sx = sd.x + m, sy = sd.y + m;
+          const sx = sd.x - ox + m, sy = sd.y - oy + m;
           const dx = Math.max(0, Math.max(sx - (x + 0.5), (x + 0.5) - (sx + sd.w)));
           const dy = Math.max(0, Math.max(sy - (y + 0.5), (y + 0.5) - (sy + sd.h)));
           const sp = sd.temp - Math.hypot(dx, dy) * 7.5;
@@ -1056,7 +1362,7 @@ const maxActiveRadT = radList.reduce((acc, r) => Math.max(acc, r.t), 35);
         });
 
         (sim.wifiDetails || Array.of()).forEach(wf => {
-          const wx = wf.x + m, wy = wf.y + m;
+          const wx = wf.x - ox + m, wy = wf.y - oy + m;
           const dx = Math.max(0, Math.max(wx - (x + 0.5), (x + 0.5) - (wx + wf.w)));
           const dy = Math.max(0, Math.max(wy - (y + 0.5), (y + 0.5) - (wy + wf.h)));
           const sp = wf.temp - Math.hypot(dx, dy) * 8.0;
@@ -1064,7 +1370,7 @@ const maxActiveRadT = radList.reduce((acc, r) => Math.max(acc, r.t), 35);
         });
 
         (sim.chokeDetails || Array.of()).forEach(cd => {
-          const cx = cd.x + m, cy = cd.y + m;
+          const cx = cd.x - ox + m, cy = cd.y - oy + m;
           const dx = Math.max(0, Math.max(cx - (x + 0.5), (x + 0.5) - (cx + cd.w)));
           const dy = Math.max(0, Math.max(cy - (y + 0.5), (y + 0.5) - (cy + cd.h)));
           const sp = cd.temp - Math.hypot(dx, dy) * 7.5;
@@ -1126,37 +1432,62 @@ const maxActiveRadT = radList.reduce((acc, r) => Math.max(acc, r.t), 35);
     const y = Math.floor(((e.clientY - rect.top) / (state.zoom || 1)) / step);
     if (x < 0 || x >= gridW || y < 0 || y >= gridH) return;
 
-    if (state.coolTool === 'plate' && x + state.plateW <= gridW && y + state.plateH <= gridH) {
-      state.coolPlates.push({ id: 'cp' + Date.now(), x, y, w: state.plateW, h: state.plateH, tim: state.plateTim });
-      render();
-    } else if (state.coolTool === 'spreader' && x + state.spreaderW <= gridW && y + state.spreaderH <= gridH) {
-      state.coolSpreaders.push({ id: 'sp' + Date.now(), x, y, w: state.spreaderW, h: state.spreaderH, mat: state.spreaderMat, pad: state.spreaderPad });
-      render();
-    } else if (state.coolTool === 'pipe') {
-      state.activePipePts.push({ x, y });
-      render();
-    } else if (state.coolTool === 'rad' && x + state.radW <= gridW && y + state.radH <= gridH) {
-      state.coolRads.push({ id: 'rad' + Date.now(), x, y, w: state.radW, h: state.radH, mat: state.radMat, fpi: state.radFpi });
-      render();
-    } else if (state.coolTool === 'fan' && x + state.fanSize <= gridW && y + state.fanSize <= gridH) {
-      state.coolFans.push({
-        id: 'fan' + Date.now(), x, y, w: state.fanSize, h: state.fanSize,
-        rpmPct: state.fanRpm, ftype: state.fanType, dir: state.fanDir,
-        dir2: state.fanDir2, nozzle: state.fanNozzle
-      });
-      render();
-    } else if (state.coolTool === 'duct' && x + state.ductW <= gridW && y + state.ductH <= gridH) {
-      state.coolDucts.push({ id: 'dct' + Date.now(), x, y, w: state.ductW, h: state.ductH });
-      render();
-    }
-  };
+ if (state.coolTool === 'plate' && x + state.plateW <= gridW && y + state.plateH <= gridH) {
+   state.coolPlates.push({ id: 'cp' + Date.now(), x, y, w: state.plateW, h: state.plateH, tim: state.plateTim, z: state.plateZ || 2.5 });
+   render();
+ } else if (state.coolTool === 'spreader' && x + state.spreaderW <= gridW && y + state.spreaderH <= gridH) {
+   state.coolSpreaders.push({ id: 'sp' + Date.now(), x, y, w: state.spreaderW, h: state.spreaderH, mat: state.spreaderMat, pad: state.spreaderPad, z: state.spreaderZ || 1.5 });
+   render();
+ } else if (state.coolTool === 'pipe') {
+   state.activePipePts.push({ x, y });
+   render();
+ } else if (state.coolTool === 'rad' && x + state.radW <= gridW && y + state.radH <= gridH) {
+   state.coolRads.push({ id: 'rad' + Date.now(), x, y, w: state.radW, h: state.radH, mat: state.radMat, fpi: state.radFpi, z: state.radZ || 8 });
+   render();
+ } else if (state.coolTool === 'fan' && x + state.fanSize <= gridW && y + state.fanSize <= gridH) {
+   state.coolFans.push({
+     id: 'fan' + Date.now(), x, y, w: state.fanSize, h: state.fanSize,
+     rpmPct: state.fanRpm, ftype: state.fanType, dir: state.fanDir,
+     dir2: state.fanDir2, nozzle: state.fanNozzle, z: state.fanZ || 8
+   });
+   render();
+ } else if (state.coolTool === 'duct' && x + state.ductW <= gridW && y + state.ductH <= gridH) {
+   state.coolDucts.push({ id: 'dct' + Date.now(), x, y, w: state.ductW, h: state.ductH });
+   render();
+ }
+};
   board.append(bgCanvas);
+  if (state.pcbPolygon) {
+    const cPoly = el('canvas');
+    cPoly.width = gridW * step;
+    cPoly.height = gridH * step;
+    cPoly.style.cssText = 'grid-column: 1 / -1; grid-row: 1 / -1; display: block; pointer-events: none; z-index: 3;';
+    const cpCtx = cPoly.getContext('2d');
+    const smooth = samplePolygonPoints(state.pcbPolygon);
+    if (smooth.length >= 3) {
+      cpCtx.beginPath();
+      cpCtx.moveTo((smooth[0].x - ox + m) * step, (smooth[0].y - oy + m) * step);
+      for (let i = 1; i < smooth.length; i++) cpCtx.lineTo((smooth[i].x - ox + m) * step, (smooth[i].y - oy + m) * step);
+      cpCtx.closePath();
+      cpCtx.strokeStyle = 'rgba(52, 211, 153, 0.65)';
+      cpCtx.lineWidth = 1.8;
+      cpCtx.stroke();
+    }
+    (state.pcbHoles || []).forEach(h => {
+      cpCtx.beginPath();
+      cpCtx.arc((h.x - ox + m) * step, (h.y - oy + m) * step, h.r * step, 0, Math.PI * 2);
+      cpCtx.strokeStyle = 'rgba(244, 63, 94, 0.7)';
+      cpCtx.lineWidth = 1.5;
+      cpCtx.stroke();
+    });
+    board.append(cPoly);
+  }
 
 // Полупрозрачные сокеты и чиплеты с рентгеном тепловизора
 state.sockets.forEach(s => {
 const sr = sim.socketResults.get(s.id);
 const sg = el('div');
-sg.style.cssText = 'position:absolute;left:' + (6 + (s.x + m) * step) + 'px;top:' + (6 + (s.y + m) * step) + 'px;width:' + (s.subW * step - 2) + 'px;height:' + (s.subH * step - 2) + 'px;border:1.5px dashed #60a5fa;background:rgba(15,23,42,0.45);border-radius:6px;pointer-events:none;z-index:1;';
+sg.style.cssText = 'position:absolute;left:' + (6 + (s.x - ox + m) * step) + 'px;top:' + (6 + (s.y - oy + m) * step) + 'px;width:' + (s.subW * step - 2) + 'px;height:' + (s.subH * step - 2) + 'px;border:1.5px dashed #60a5fa;background:rgba(15,23,42,0.45);border-radius:6px;pointer-events:none;z-index:1;';
 board.append(sg);
 s.chiplets.forEach(c => {
 const cst = sr && sr.chipletStats ? sr.chipletStats.get(c.id) : null;
@@ -1166,7 +1497,7 @@ const uncov = (cst.coolCoverPct || 0) < 85;
 const bg = state.heatmapMode ? heatCol(cst.maxTemp, 0.42) : (uncov ? 'rgba(239,68,68,0.22)' : 'rgba(16,185,129,0.12)');
 const brd = state.heatmapMode ? heatCol(cst.maxTemp, 0.95) : (uncov ? '#ef4444' : '#34d399');
 const shd = state.heatmapMode ? ('0 0 14px ' + heatCol(cst.maxTemp, 0.75)) : 'none';
-cg.style.cssText = 'position:absolute;left:' + (6 + (s.x + c.x + m) * step) + 'px;top:' + (6 + (s.y + c.y + m) * step) + 'px;width:' + (c.w * step - 2) + 'px;height:' + (c.h * step - 2) + 'px;border:1.5px solid ' + brd + ';background:' + bg + ';box-shadow:' + shd + ';border-radius:4px;pointer-events:none;z-index:2;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:8px;color:#fff;text-align:center;overflow:hidden;';
+cg.style.cssText = 'position:absolute;left:' + (6 + (s.x + c.x - ox + m) * step) + 'px;top:' + (6 + (s.y + c.y - oy + m) * step) + 'px;width:' + (c.w * step - 2) + 'px;height:' + (c.h * step - 2) + 'px;border:1.5px solid ' + brd + ';background:' + bg + ';box-shadow:' + shd + ';border-radius:4px;pointer-events:none;z-index:2;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:8px;color:#fff;text-align:center;overflow:hidden;';
 c.blocks.forEach(b => {
 const br = cst.blocks.get(b.id);
 if (!br) return;
@@ -1184,37 +1515,44 @@ board.append(cg);
 sim.traceDetails.forEach(td => {
 const mg = el('div');
 const isHot = td.rTemp >= 85;
-mg.style.cssText = 'position:absolute;left:' + (6 + (td.x + m) * step) + 'px;top:' + (6 + (td.y + m) * step) + 'px;width:' + (td.w * step - 2) + 'px;height:' + (td.h * step - 2) + 'px;border:1.5px dashed ' + (isHot ? '#ef4444' : '#a855f7') + ';background:' + (state.heatmapMode ? heatCol(td.rTemp, 0.55) : 'rgba(168,85,247,0.16)') + ';border-radius:4px;pointer-events:none;z-index:2;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:8px;color:#fff;line-height:1.1;';
+mg.style.cssText = 'position:absolute;left:' + (6 + (td.x - ox + m) * step) + 'px;top:' + (6 + (td.y - oy + m) * step) + 'px;width:' + (td.w * step - 2) + 'px;height:' + (td.h * step - 2) + 'px;border:1.5px dashed ' + (isHot ? '#ef4444' : '#a855f7') + ';background:' + (state.heatmapMode ? heatCol(td.rTemp, 0.55) : 'rgba(168,85,247,0.16)') + ';border-radius:4px;pointer-events:none;z-index:2;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:8px;color:#fff;line-height:1.1;';
 mg.append(el('b', '', td.isGpu ? 'VRAM' : 'ОЗУ'), el('span', isHot ? 'hot' : '', td.rTemp + '°'));
 board.append(mg);
 });
 sim.vrmDetails.forEach(vd => {
 const vg = el('div');
 const isHot = vd.temp >= 85;
-vg.style.cssText = 'position:absolute;left:' + (6 + (vd.x + m) * step) + 'px;top:' + (6 + (vd.y + m) * step) + 'px;width:' + (2 * step - 2) + 'px;height:' + (2 * step - 2) + 'px;border:1.5px dashed ' + (isHot ? '#ef4444' : '#f59e0b') + ';background:' + (state.heatmapMode ? heatCol(vd.temp, 0.55) : 'rgba(245,158,11,0.16)') + ';border-radius:4px;pointer-events:none;z-index:2;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:8px;color:#fff;line-height:1.1;';
+vg.style.cssText = 'position:absolute;left:' + (6 + (vd.x - ox + m) * step) + 'px;top:' + (6 + (vd.y - oy + m) * step) + 'px;width:' + (2 * step - 2) + 'px;height:' + (2 * step - 2) + 'px;border:1.5px dashed ' + (isHot ? '#ef4444' : '#f59e0b') + ';background:' + (state.heatmapMode ? heatCol(vd.temp, 0.55) : 'rgba(245,158,11,0.16)') + ';border-radius:4px;pointer-events:none;z-index:2;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:8px;color:#fff;line-height:1.1;';
 vg.append(el('b', '', 'VRM'), el('span', isHot ? 'hot' : '', vd.temp + '°'));
 board.append(vg);
 });
 (sim.ssdDetails || Array.of()).forEach(sd => {
 const sg = el('div');
 const isHot = sd.temp >= 80;
-sg.style.cssText = 'position:absolute;left:' + (6 + (sd.x + m) * step) + 'px;top:' + (6 + (sd.y + m) * step) + 'px;width:' + (sd.w * step - 2) + 'px;height:' + (sd.h * step - 2) + 'px;border:1.5px dashed ' + (isHot ? '#ef4444' : '#818cf8') + ';background:' + (state.heatmapMode ? heatCol(sd.temp, 0.55) : 'rgba(129,140,248,0.16)') + ';border-radius:4px;pointer-events:none;z-index:2;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:8px;color:#fff;line-height:1.1;';
+sg.style.cssText = 'position:absolute;left:' + (6 + (sd.x - ox + m) * step) + 'px;top:' + (6 + (sd.y - oy + m) * step) + 'px;width:' + (sd.w * step - 2) + 'px;height:' + (sd.h * step - 2) + 'px;border:1.5px dashed ' + (isHot ? '#ef4444' : '#818cf8') + ';background:' + (state.heatmapMode ? heatCol(sd.temp, 0.55) : 'rgba(129,140,248,0.16)') + ';border-radius:4px;pointer-events:none;z-index:2;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:8px;color:#fff;line-height:1.1;';
 sg.append(el('b', '', 'SSD Gen' + sd.gen), el('span', isHot ? 'hot' : '', sd.temp + '°'));
 board.append(sg);
 });
 (sim.wifiDetails || Array.of()).forEach(wf => {
 const wg = el('div');
 const isHot = wf.temp >= 78;
-wg.style.cssText = 'position:absolute;left:' + (6 + (wf.x + m) * step) + 'px;top:' + (6 + (wf.y + m) * step) + 'px;width:' + (wf.w * step - 2) + 'px;height:' + (wf.h * step - 2) + 'px;border:1.5px dashed ' + (isHot ? '#ef4444' : '#f472b6') + ';background:' + (state.heatmapMode ? heatCol(wf.temp, 0.55) : 'rgba(244,114,182,0.16)') + ';border-radius:4px;pointer-events:none;z-index:2;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:8px;color:#fff;line-height:1.1;';
+wg.style.cssText = 'position:absolute;left:' + (6 + (wf.x - ox + m) * step) + 'px;top:' + (6 + (wf.y - oy + m) * step) + 'px;width:' + (wf.w * step - 2) + 'px;height:' + (wf.h * step - 2) + 'px;border:1.5px dashed ' + (isHot ? '#ef4444' : '#f472b6') + ';background:' + (state.heatmapMode ? heatCol(wf.temp, 0.55) : 'rgba(244,114,182,0.16)') + ';border-radius:4px;pointer-events:none;z-index:2;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:8px;color:#fff;line-height:1.1;';
 wg.append(el('b', '', wf.tag), el('span', isHot ? 'hot' : '', wf.temp + '°'));
 board.append(wg);
 });
 (sim.chokeDetails || Array.of()).forEach(cd => {
 const cg = el('div');
 const isHot = cd.temp >= 85;
-cg.style.cssText = 'position:absolute;left:' + (6 + (cd.x + m) * step) + 'px;top:' + (6 + (cd.y + m) * step) + 'px;width:' + (cd.w * step - 2) + 'px;height:' + (cd.h * step - 2) + 'px;border:1.5px dashed ' + (isHot ? '#ef4444' : '#94a3b8') + ';background:' + (state.heatmapMode ? heatCol(cd.temp, 0.55) : 'rgba(148,163,184,0.18)') + ';border-radius:3px;pointer-events:none;z-index:2;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:7px;color:#fff;line-height:1.05;';
+cg.style.cssText = 'position:absolute;left:' + (6 + (cd.x - ox + m) * step) + 'px;top:' + (6 + (cd.y - oy + m) * step) + 'px;width:' + (cd.w * step - 2) + 'px;height:' + (cd.h * step - 2) + 'px;border:1.5px dashed ' + (isHot ? '#ef4444' : '#94a3b8') + ';background:' + (state.heatmapMode ? heatCol(cd.temp, 0.55) : 'rgba(148,163,184,0.18)') + ';border-radius:3px;pointer-events:none;z-index:2;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:7px;color:#fff;line-height:1.05;';
 cg.append(el('b', '', 'L'), el('span', isHot ? 'hot' : '', cd.temp + '°'));
 board.append(cg);
+});
+(sim.portDetails || Array.of()).forEach(pd => {
+  const pg = el('div');
+  const isHot = pd.temp >= 85;
+  pg.style.cssText = 'position:absolute;left:' + (6 + (pd.x - ox + m) * step) + 'px;top:' + (6 + (pd.y - oy + m) * step) + 'px;width:' + (pd.w * step - 2) + 'px;height:' + (pd.h * step - 2) + 'px;border:1.5px dashed ' + (isHot ? '#ef4444' : '#38bdf8') + ';background:' + (state.heatmapMode ? heatCol(pd.temp, 0.58) : 'rgba(56,189,248,0.14)') + ';border-radius:3px;pointer-events:none;z-index:2;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:7px;color:#fff;line-height:1.05;text-align:center;';
+  pg.append(el('b', '', pd.tag), el('span', isHot ? 'hot' : '', pd.temp + '°'));
+  board.append(pg);
 });
 const blockInPipe = () => state.coolTool === 'pipe';
 // 1. Воздуховоды
@@ -1276,45 +1614,75 @@ box.oncontextmenu = e => { e.preventDefault(); state.coolRads = state.coolRads.f
 makeDraggable(box, rad, rad.w, rad.h, gridW, gridH, step, () => true, (nx, ny) => { rad.x = nx; rad.y = ny; });
 board.append(box);
 });
-// 5. Объемные тепловые трубки и перетаскиваемые узлы изгиба
 const drawPipe = (pts, dia, isDraft, pipeId) => {
-const cellW = PIPE_CELL_W[dia] || 1.6;
-const thickPx = Math.round(cellW * step);
-const st = pipeId ? perf.pipeStats.get(pipeId) : null;
-const hotT = st ? st.pipeHotTemp : 36;
-const coldT = Math.max(36, Math.round(hotT - (hotT - 36) * 0.55));
-for (let i = 1; i < pts.length; i++) {
-const x1 = 6 + (pts[i - 1].x + 0.5) * step, y1 = 6 + (pts[i - 1].y + 0.5) * step;
-const x2 = 6 + (pts[i].x + 0.5) * step, y2 = 6 + (pts[i].y + 0.5) * step;
-const len = Math.hypot(x2 - x1, y2 - y1);
-const ang = Math.atan2(y2 - y1, x2 - x1) * 180 / Math.PI;
-const segT = Math.round(hotT - (hotT - coldT) * (i / pts.length));
-const seg = el('div');
-const bg = isDraft ? 'rgba(56,189,248,0.65)' : (state.heatmapMode ? heatCol(segT, 0.92) : 'linear-gradient(180deg, #fdba74 0%, #ea580c 50%, #9a3412 100%)');
-seg.style.cssText = 'position:absolute;left:' + x1 + 'px;top:' + (y1 - thickPx / 2) + 'px;width:' + len + 'px;height:' + thickPx + 'px;background:' + bg + ';border:1px solid rgba(255,255,255,0.35);border-radius:' + Math.round(thickPx / 2) + 'px;transform-origin:0 50%;transform:rotate(' + ang + 'deg);z-index:16;box-shadow:0 2px 6px rgba(0,0,0,0.75);' + (isDraft ? 'pointer-events:none;' : 'cursor:pointer;');
-if (!isDraft && pipeId && st) {
-  if (state.selectedCoolItem && state.selectedCoolItem.kind === 'pipe' && state.selectedCoolItem.id === pipeId) seg.style.outline = '2px solid #fff';
-  seg.onclick = e => { e.stopPropagation(); state.selectedCoolItem = { kind: 'pipe', id: pipeId }; render(); };
-  seg.title = 'Трубка ' + dia + 'мм (' + st.pipeHotTemp + '°C) • Клик: выбрать • ПКМ: удалить';
-  seg.oncontextmenu = e => { e.preventDefault(); state.coolPipes = state.coolPipes.filter(p => p.id !== pipeId); render(); };
-}
-board.append(seg);
-}
-pts.forEach((pt, idx) => {
-const cx = 6 + (pt.x + 0.5) * step, cy = 6 + (pt.y + 0.5) * step;
-const jntT = Math.round(hotT - (hotT - coldT) * (idx / Math.max(1, pts.length - 1)));
-const joint = el('div');
-joint.style.cssText = 'position:absolute;left:' + (cx - thickPx / 2) + 'px;top:' + (cy - thickPx / 2) + 'px;width:' + thickPx + 'px;height:' + thickPx + 'px;border-radius:50%;background:' + (isDraft ? 'rgba(56,189,248,0.65)' : (state.heatmapMode ? heatCol(jntT, 0.95) : '#c2410c')) + ';z-index:15;pointer-events:none;';
-board.append(joint);
-if (!isDraft) {
-const handle = el('div');
-handle.style.cssText = 'position:absolute;left:' + (cx - 6) + 'px;top:' + (cy - 6) + 'px;width:12px;height:12px;border-radius:50%;background:#fff;border:2px solid #ea580c;z-index:28;box-shadow:0 1px 4px #000;';
-handle.title = 'Потяните узел изгиба трубки мышью';
-makeDraggable(handle, pt, 1, 1, gridW, gridH, step, () => true, (nx, ny) => { pt.x = nx; pt.y = ny; });
-board.append(handle);
-}
-});
+  const SVG_NS = 'http://www.' + 'w3.org/2000/svg';
+  if (!pts || pts.length === 0) return;
+  const cellW = PIPE_CELL_W[dia] || 1.6;
+  const thickPx = Math.round(cellW * step);
+  const st = pipeId ? perf.pipeStats.get(pipeId) : null;
+  const hotT = st ? st.pipeHotTemp : 36;
+  const isSel = !isDraft && pipeId && state.selectedCoolItem && state.selectedCoolItem.kind === 'pipe' && state.selectedCoolItem.id === pipeId;
+
+  if (pts.length >= 2) {
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('width', String(gridW * step + 12));
+    svg.setAttribute('height', String(gridH * step + 12));
+    svg.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;z-index:16;overflow:visible;';
+
+    const cPts = pts.map(p => ({ x: 6 + (p.x + 0.5) * step, y: 6 + (p.y + 0.5) * step }));
+    let d = 'M ' + cPts[0].x + ' ' + cPts[0].y;
+    if (cPts.length === 2) {
+      d += ' L ' + cPts[1].x + ' ' + cPts[1].y;
+    } else {
+      for (let i = 1; i < cPts.length - 1; i++) {
+        const mx = (cPts[i].x + cPts[i + 1].x) / 2;
+        const my = (cPts[i].y + cPts[i + 1].y) / 2;
+        d += ' Q ' + cPts[i].x + ' ' + cPts[i].y + ' ' + mx + ' ' + my;
+      }
+      const last = cPts[cPts.length - 1];
+      d += ' L ' + last.x + ' ' + last.y;
+    }
+
+    const strokeCol = isDraft ? 'rgba(56,189,248,0.75)' : (state.heatmapMode ? heatCol(hotT, 0.94) : '#ea580c');
+    const borderPath = document.createElementNS(SVG_NS, 'path');
+    borderPath.setAttribute('d', d);
+    borderPath.setAttribute('fill', 'none');
+    borderPath.setAttribute('stroke', isSel ? '#ffffff' : 'rgba(255,255,255,0.35)');
+    borderPath.setAttribute('stroke-width', String(thickPx + 2));
+    borderPath.setAttribute('stroke-linecap', 'round');
+    borderPath.setAttribute('stroke-linejoin', 'round');
+
+    const mainPath = document.createElementNS(SVG_NS, 'path');
+    mainPath.setAttribute('d', d);
+    mainPath.setAttribute('fill', 'none');
+    mainPath.setAttribute('stroke', strokeCol);
+    mainPath.setAttribute('stroke-width', String(thickPx));
+    mainPath.setAttribute('stroke-linecap', 'round');
+    mainPath.setAttribute('stroke-linejoin', 'round');
+
+    if (!isDraft && pipeId && st) {
+      mainPath.style.pointerEvents = 'stroke';
+      mainPath.style.cursor = 'pointer';
+      mainPath.onclick = e => { e.stopPropagation(); state.selectedCoolItem = { kind: 'pipe', id: pipeId }; render(); };
+      mainPath.oncontextmenu = e => { e.preventDefault(); state.coolPipes = state.coolPipes.filter(p => p.id !== pipeId); render(); };
+    }
+
+    svg.append(borderPath, mainPath);
+    board.append(svg);
+  }
+
+  pts.forEach(pt => {
+    const cx = 6 + (pt.x + 0.5) * step, cy = 6 + (pt.y + 0.5) * step;
+    if (!isDraft) {
+      const handle = el('div');
+      handle.style.cssText = 'position:absolute;left:' + (cx - 6) + 'px;top:' + (cy - 6) + 'px;width:12px;height:12px;border-radius:50%;background:#fff;border:2px solid #ea580c;z-index:28;box-shadow:0 1px 4px #000;';
+      handle.title = 'Потяните узел изгиба трубки мышью';
+      makeDraggable(handle, pt, 1, 1, gridW, gridH, step, () => true, (nx, ny) => { pt.x = nx; pt.y = ny; });
+      board.append(handle);
+    }
+  });
 };
+
 (state.coolPipes || Array.of()).forEach(hp => drawPipe(hp.pts, hp.dia, false, hp.id));
 if (state.activePipePts.length > 0) drawPipe(state.activePipePts, state.pipeDia, true, null);
 // 6. Одно- и двухвыхлопные турбины / вентиляторы
@@ -1677,7 +2045,8 @@ function renderRightPanel(sim) {
     p.append(el('div', 'sec-title', 'Телеметрия системы охлаждения'));
     const g = el('div', 'group');
     const addR = (k, v, cls) => { const r = el('div', 'row'); r.append(el('span', '', k), el('b', cls || '', v)); g.append(r); };
-
+    const zLimit = state.chassisZLimitMm || 14;
+    addR('Высота СО / Лимит корпуса Z:', perf.maxCoolHeightMm + ' / ' + zLimit + ' мм', perf.isZConflict ? 'hot' : 'ok');
     addR('Тепловыделение платы:', sim.totalPwr + ' Вт');
     addR('Мощность радиаторов:', perf.totalRadWatts + ' Вт', perf.totalRadWatts >= sim.totalPwr ? 'ok' : 'warn');
     addR('Пропускная способность труб:', perf.connectedPipeWatts + ' Вт');
@@ -1701,6 +2070,9 @@ function renderRightPanel(sim) {
 
     addR('Пик нагрева VRAM / ОЗУ:', sim.maxRamTemp + ' °C', sim.maxRamTemp >= 95 ? 'hot' : sim.maxRamTemp >= 82 ? 'warn' : 'ok');
     addR('Пик нагрева VRM:', sim.maxVrmTemp + ' °C', sim.maxVrmTemp >= 100 ? 'hot' : sim.maxVrmTemp >= 82 ? 'warn' : 'ok');
+     if ((sim.portDetails || []).length > 0) {
+   addR('Пик нагрева портов / БП:', (sim.maxPortTemp || 36) + ' °C', (sim.maxPortTemp || 36) >= 85 ? 'hot' : 'ok');
+ }
     p.append(g);
 
     const dupCoolBtn = el('button', 'primary', '⧉ Копировать выбранный элемент СО (Ctrl + D)');

@@ -1,4 +1,4 @@
-/* === КОМПЛЕКСНЫЙ И ИИ-БЕНЧМАРК (CPU / GPU / NPU) + ШУМ И КРИВАЯ КУЛЕРОВ === */
+/* === КОМПЛЕКСНЫЙ СИМУЛЯТОР СЦЕНАРИЕВ НАГРУЗКИ, ТЕПЛОВОЙ ИНЕРЦИИ И ИНТЕРАКТИВНЫЙ ГРАФИК === */
 
 (function initAppAndBenchmark() {
   // Навигация по 4 уровням
@@ -19,7 +19,7 @@
   document.getElementById('btnBoost').onclick = () => { state.boostEnabled = !state.boostEnabled; render(); };
   document.getElementById('btnHeatmap').onclick = () => { state.heatmapMode = !state.heatmapMode; render(); };
 
-  // Управление зумом (кнопки и Ctrl + колесико мыши)
+  // Управление зумом
   const setZoom = (nz) => {
     state.zoom = Math.max(0.4, Math.min(2.5, +nz.toFixed(2)));
     render();
@@ -40,7 +40,13 @@
 
   // Горячие клавиши
   window.addEventListener('keydown', e => {
-        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
+    if (e.key === 'Tab' && state.level === 0) {
+      e.preventDefault();
+      state.pcbTool = state.pcbTool === 'poly' ? 'ram' : 'poly';
+      render();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
       e.preventDefault();
       duplicateSelected();
       return;
@@ -58,7 +64,7 @@
             b.w = nw; b.h = nh; render();
           }
         }
-      } else if (state.level === 0 && (state.pcbTool === 'ram' || state.pcbTool === 'choke' || state.pcbTool === 'ssd' || state.pcbTool === 'wifi')) {
+      } else if (state.level === 0 && (state.pcbTool === 'ram' || state.pcbTool === 'choke' || state.pcbTool === 'ssd' || state.pcbTool === 'wifi' || state.pcbTool === 'port')) {
         state.pcbRot = !state.pcbRot; render();
       } else if (state.level === -1) {
         if (state.coolTool === 'plate') { const t = state.plateW; state.plateW = state.plateH; state.plateH = t; render(); }
@@ -75,42 +81,126 @@
     }
   });
 
-  // Сохранение / загрузка JSON
+  // Сохранение / загрузка JSON и пресеты
   document.getElementById('btnSaveJson').onclick = exportProjectJson;
   const fInp = document.getElementById('fileInputJson');
-  document.getElementById('btnLoadJson').onclick = () => {
-    fInp.value = '';
-    fInp.click();
-  };
+  document.getElementById('btnLoadJson').onclick = () => { fInp.value = ''; fInp.click(); };
   fInp.onchange = e => { if (e.target.files && e.target.files[0]) importProjectJson(e.target.files[0]); };
+
   const pSel = document.getElementById('presetSel');
   if (pSel) {
     pSel.onchange = () => {
-      if (pSel.value) {
-        loadPreset(pSel.value);
-        pSel.value = '';
-      }
+      if (pSel.value) { loadPreset(pSel.value); pSel.value = ''; }
     };
   }
-    const btnAb = document.getElementById('btnAbPin');
+  const btnAb = document.getElementById('btnAbPin');
   if (btnAb) btnAb.onclick = toggleAbBaseline;
-  // === БЕНЧМАРК ===
+
+  // === СЦЕНАРНЫЙ БЕНЧМАРК ===
   const modal = document.getElementById('benchModal');
   const banner = document.getElementById('benchBanner');
   const reportBox = document.getElementById('benchReport');
   const runBtn = document.getElementById('btnBenchRun');
   const canvas = document.getElementById('benchCanvas');
   let timer = null;
+  let lastGraphSnapshot = null;
+  let hoverTickIdx = -1;
 
   const stopBench = () => {
     if (timer) { clearInterval(timer); timer = null; }
     runBtn.disabled = false;
-    runBtn.textContent = 'Запустить снова';
+    runBtn.textContent = '▶ Запустить снова';
+  };
+  function syncBenchControls() {
+    const mode = document.getElementById('benchModeSel').value;
+    const resSel = document.getElementById('benchResSel');
+    const preSel = document.getElementById('benchPresetSel');
+    const fgSel = document.getElementById('benchFgSel');
+    const rtWrap = document.getElementById('benchRtWrap');
+
+    if (mode === 'ai_llm') {
+      resSel.innerHTML =
+        '<option value="1080p">Модель: Llama-8B (6 ГБ)</option>' +
+        '<option value="1440p">Модель: Qwen-32B (20 ГБ)</option>' +
+        '<option value="4k">Модель: Llama-70B (42 ГБ)</option>';
+      preSel.innerHTML =
+        '<option value="low">Контекст: 4K токенов</option>' +
+        '<option value="med">Контекст: 16K токенов</option>' +
+        '<option value="high" selected>Контекст: 32K токенов</option>' +
+        '<option value="ultra">Контекст: 128K (Heavy)</option>';
+      fgSel.style.display = 'none';
+      if (rtWrap) rtWrap.style.display = 'none';
+    } else if (mode === 'cpu_render') {
+      resSel.innerHTML =
+        '<option value="1080p">Сцена: Интерьер (1080p)</option>' +
+        '<option value="1440p">Сцена: Архитектура (2K)</option>' +
+        '<option value="4k">Сцена: Кино-кадр (4K)</option>';
+      preSel.style.display = 'none';
+      fgSel.style.display = 'none';
+      if (rtWrap) rtWrap.style.display = 'none';
+    } else {
+      resSel.innerHTML =
+        '<option value="1080p">1080p (FullHD)</option>' +
+        '<option value="1440p">1440p (2K)</option>' +
+        '<option value="4k">2160p (4K UHD)</option>';
+      preSel.innerHTML =
+        '<option value="low">Графика: Низкие</option>' +
+        '<option value="med">Графика: Средние</option>' +
+        '<option value="high" selected>Графика: Высокие</option>' +
+        '<option value="ultra">Графика: Ультра</option>';
+      preSel.style.display = '';
+      fgSel.style.display = '';
+      if (rtWrap) rtWrap.style.display = 'flex';
+    }
+  }
+
+  const bModeSel = document.getElementById('benchModeSel');
+    bModeSel.onchange = () => { syncBenchControls(); resetBenchPreview(); }
+  if (bModeSel) bModeSel.onchange = syncBenchControls;
+  syncBenchControls();
+
+  const resetBenchPreview = () => {
+    stopBench();
+    runBtn.disabled = false;
+    runBtn.textContent = '▶ Запустить';
+    reportBox.style.display = 'none';
+    banner.textContent = 'Выберите сценарий и параметры выше, затем нажмите «▶ Запустить»';
+    banner.style.color = '#38bdf8';
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
   };
 
-  document.getElementById('btnBenchOpen').onclick = () => { modal.style.display = 'flex'; startSuite(); };
-  document.getElementById('btnBenchClose').onclick = () => { stopBench(); modal.style.display = 'none'; };
+  document.getElementById('btnBenchOpen').onclick = () => {
+    modal.style.display = 'flex';
+    resetBenchPreview();
+  };
+  document.getElementById('btnBenchClose').onclick = () => {
+    stopBench();
+    modal.style.display = 'none';
+  };
   runBtn.onclick = startSuite;
+
+  ['benchResSel', 'benchPresetSel', 'benchFgSel', 'benchDurSel', 'benchRtChk'].forEach(id => {
+    const elNode = document.getElementById(id);
+    if (elNode) elNode.onchange = resetBenchPreview;
+  });
+
+  // Вычисление теплоёмкости (инерции) системы охлаждения на основе площади, высоты Z и материала металла
+  function calcThermalMassInertia(durSec) {
+    let thermalMass = 12; // базовая теплоёмкость текстолита
+    (state.coolPlates || []).forEach(pl => { thermalMass += (pl.w * pl.h) * (pl.z || 2.5) * 0.45; });
+    (state.coolSpreaders || []).forEach(sp => {
+      const m = sp.mat === 'copper' ? 1.35 : 0.95;
+      thermalMass += (sp.w * sp.h) * (sp.z || 1.5) * 0.35 * m;
+    });
+    (state.coolRads || []).forEach(r => {
+      const m = r.mat === 'copper' ? 1.4 : 1.0;
+      thermalMass += (r.w * r.h) * ((r.z || 8) / 8) * 0.65 * m;
+    });
+    const massFactor = Math.max(0.35, Math.min(2.6, 55 / Math.max(15, thermalMass)));
+    const tickScale = 15 / Math.max(12, durSec);
+    return Math.max(0.035, Math.min(0.28, 0.16 * massFactor * tickScale));
+  }
 
   function getSeparateTemps(sim) {
     let cpuT = 36, gpuT = 36, hasCpu = false, hasGpu = false;
@@ -138,117 +228,207 @@
     return { cpuT: hasCpu ? cpuT : 35, gpuT: hasGpu ? gpuT : null, hasGpu };
   }
 
-  function startSuite() {
-    stopBench();
-    runBtn.disabled = true;
-    reportBox.style.display = 'none';
+  function drawBenchmarkChart(snap, hoverIdx) {
+    if (!snap) return;
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width, H = canvas.height;
+    ctx.clearRect(0, 0, W, H);
 
-    const prevWorkload = state.workload;
-    const mode = document.getElementById('benchModeSel').value;
-    const resMult = parseFloat(document.getElementById('benchResSel').value);
-    const durSec = parseInt(document.getElementById('benchDurSel').value, 10) || 12;
-    const useRt = document.getElementById('benchRtChk').checked;
+    // Сетка
+    ctx.strokeStyle = '#1e293b';
+    ctx.lineWidth = 1;
+    for (let g = 1; g < 4; g++) {
+      ctx.beginPath(); ctx.moveTo(0, g * 46); ctx.lineTo(W, g * 46); ctx.stroke();
+    }
 
-    const totalTicks = durSec * 5; // 5 тиков в секунду (каждые 200 мс)
-    const thermalInertia = durSec === 12 ? 0.22 : durSec === 30 ? 0.11 : 0.065;
-
-    const baseSim = simulate();
-    let rawCpuPower = 0, rawGpuPower = 0, rawNpuTops = 0;
-
-    state.sockets.forEach(s => {
-      const sr = baseSim.socketResults.get(s.id);
-      const limitFactor = sr && sr.isPowerLimited ? (1 - sr.throttlePct / 100) : 1.0;
-      s.chiplets.forEach(c => {
-        const nBonus = c.node === 2 ? 1.18 : c.node === 3 ? 1.12 : c.node === 4 ? 1.06 : c.node === 5 ? 1.0 : 0.92;
-        const armMult = c.arch === 'arm' ? 0.94 : 1.0;
-        const chipLim = (c.plEnabled && sr && sr.chipletStats.get(c.id)?.isPowerLimited)
-          ? (1 - (sr.chipletStats.get(c.id).throttlePct || 0) / 100)
-          : 1.0;
-        const totLim = limitFactor * chipLim;
-
-        c.blocks.forEach(b => {
-          if (b.type === 'pcore') {
-            const f = (state.boostEnabled ? b.boost : b.base) * totLim;
-            rawCpuPower += f * 24 * nBonus * armMult * (1 + (b.l2 || 1024) / 8192);
-          } else if (b.type === 'ecore') {
-            const f = (state.boostEnabled ? b.boost : b.base) * totLim;
-            rawCpuPower += f * 9.5 * nBonus * armMult;
-          } else if (b.type === 'gpu') {
-            const f = ((state.boostEnabled ? b.boost : b.base) / 1000) * totLim;
-            rawGpuPower += f * 62 * ((b.w * b.h) / 6) * nBonus * (1 + (b.l2 || 4096) / 16384);
-          } else if (b.type === 'npu') {
-            rawNpuTops += (b.w * b.h) * 64 * nBonus * totLim;
-          }
-        });
+    // Разделители сцен (20% / 45% / 75%)
+    if (snap.mode === 'game_scene') {
+      ctx.strokeStyle = '#334155';
+      ctx.setLineDash([4, 4]);
+      [0.20, 0.45, 0.75].forEach(frac => {
+        const vx = Math.round(5 + frac * (W - 15));
+        ctx.beginPath(); ctx.moveTo(vx, 18); ctx.lineTo(vx, H - 12); ctx.stroke();
       });
-    });
+      ctx.setLineDash([]);
+    }
 
-    const cacheGain = 1 + ((baseSim.hitRate || 60) / 210);
-    const icPen = state.sockets.some(s => s.chiplets.length > 1) ? (1 - (baseSim.icLat || 6) * 0.005) : 1;
-    const latPen = Math.max(0.78, 1 - Math.max(0, (baseSim.totalMemLatency || 65) - 65) * 0.003);
-    const rtMult = useRt ? (1 - Math.max(0.05, 0.36 - (baseSim.totalRT || 0) * 0.004) + Math.min(0.28, rawNpuTops * 0.0012)) : 1.0;
+    const drawLine = (arr, maxV, col, w) => {
+      if (!arr.length) return;
+      ctx.strokeStyle = col;
+      ctx.lineWidth = w;
+      ctx.beginPath();
+      arr.forEach((v, i) => {
+        const x = (i / Math.max(1, snap.totalTicks - 1)) * (W - 15) + 5;
+        const y = (H - 15) - (Math.min(maxV, v) / maxV) * (H - 36);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+    };
 
-    let tick = 0;
-    let curCpuT = 40, curGpuT = 40;
-    let peakCpuT = 40, peakGpuT = 40, peakVramT = 40, peakVrmT = 40;
-    let peakNoiseDb = 0, noiseSum = 0;
-    let cpuScoreSum = 0, gpuScoreSum = 0, combFpsSum = 0, tokSum = 0;
-    let stage1Ticks = 0, stage2Ticks = 0, stage3Ticks = 0;
-    let histPerf = Array.of(), histTemp = Array.of(), histNoise = Array.of();
+    drawLine(snap.histPerf, snap.maxPerf, '#10b981', 2.5);
+    drawLine(snap.histTemp, 115, '#f43f5e', 2);
+    drawLine(snap.histNoise, 65, '#38bdf8', 1.8);
 
-    const mFpsLbl = document.getElementById('bmFpsLbl');
-    const mFps = document.getElementById('bmFps');
-    const mCpuT = document.getElementById('bmCpuT');
-    const mNoise = document.getElementById('bmNoise');
-    const mPwr = document.getElementById('bmPwr');
+    // Легенда
+    ctx.font = '11px sans-serif';
+    ctx.fillStyle = '#10b981'; ctx.fillText(snap.mode === 'ai_llm' ? '— Токены/сек' : snap.mode === 'cpu_render' ? '— Скорость рендера (pts/s)' : '— FPS (с учётом FG)', 10, 14);
+    ctx.fillStyle = '#f43f5e'; ctx.fillText('— Пик темп. (°C)', 215, 14);
+    ctx.fillStyle = '#38bdf8'; ctx.fillText('— Шум СО (дБА)', 335, 14);
 
-    mFpsLbl.textContent = mode === 'ai_llm' ? 'Скорость LLM (NPU)' : 'FPS / Скорость';
+    // Вертикальный маркер при наведении мыши
+    if (hoverIdx >= 0 && hoverIdx < snap.histPerf.length) {
+      const hx = (hoverIdx / Math.max(1, snap.totalTicks - 1)) * (W - 15) + 5;
+      ctx.save();
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath(); ctx.moveTo(hx, 18); ctx.lineTo(hx, H - 10); ctx.stroke();
+      ctx.restore();
 
-    timer = setInterval(() => {
-      tick++;
-      const prog = tick / totalTicks;
+      const sec = ((hoverIdx + 1) * 0.2).toFixed(1);
+      const valTxt = snap.mode === 'ai_llm' ? (snap.histPerf[hoverIdx] + ' tok/s') : snap.mode === 'cpu_render' ? (snap.histPerf[hoverIdx] + ' pts') : (snap.histPerf[hoverIdx] + ' FPS');
+      const tip = sec + 'с • ' + (snap.histScene[hoverIdx] || '') + ' | ' + valTxt + ' | ' + snap.histTemp[hoverIdx] + '°C | ' + snap.histNoise[hoverIdx] + ' дБА';
 
-      if (mode === 'ai_llm') {
-        state.workload = 'allcore';
-        const modelSizeName = resMult === 1.0 ? 'Llama-8B (Q4)' : resMult === 0.65 ? 'Qwen-32B (Q4)' : 'Llama-70B (Q4)';
-        banner.textContent = 'ИИ-ТЕСТ (' + Math.round(prog * 100) + '%): Генерация токенов ' + modelSizeName + ' на NPU...';
-        banner.style.color = '#2dd4bf';
-      } else {
-        const stage = prog <= 0.33 ? 1 : prog <= 0.66 ? 2 : 3;
-        if (stage === 1) {
-          state.workload = 'allcore';
-          banner.textContent = 'ЭТАП 1 / 3 (' + Math.round(prog * 100) + '%): Тест процессора (CPU Multi-Core)...';
-          banner.style.color = '#60a5fa';
-        } else if (stage === 2) {
-          state.workload = 'gaming';
-          banner.textContent = 'ЭТАП 2 / 3 (' + Math.round(prog * 100) + '%): Графический тест (GPU + Ray Tracing)...';
-          banner.style.color = '#c084fc';
-        } else {
-          state.workload = 'allcore';
-          banner.textContent = 'ЭТАП 3 / 3 (' + Math.round(prog * 100) + '%): Совместный стресс-тест CPU + GPU...';
-          banner.style.color = '#f87171';
-        }
-      }
+      ctx.font = 'bold 11px sans-serif';
+      const tw = ctx.measureText(tip).width + 14;
+      const bx = Math.min(W - tw - 6, Math.max(6, hx - tw / 2));
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.94)';
+      ctx.fillRect(bx, 22, tw, 20);
+      ctx.strokeStyle = '#fbbf24';
+      ctx.strokeRect(bx, 22, tw, 20);
+      ctx.fillStyle = '#fef08a';
+      ctx.fillText(tip, bx + 7, 36);
+    }
+  }
 
-      // Передаем текущую температуру прогрева в кривую вентиляторов и пересчитываем физику!
-      state.lastMaxTemp = Math.round(Math.max(curCpuT, curGpuT));
-      const sim = simulate();
-      const temps = getSeparateTemps(sim);
-
-      let targetCpu = temps.cpuT, targetGpu = temps.gpuT;
-      if (mode === 'suite') {
-        const stage = prog <= 0.33 ? 1 : prog <= 0.66 ? 2 : 3;
-        targetCpu = stage === 1 ? temps.cpuT : stage === 2 ? Math.max(44, temps.cpuT * 0.72) : Math.min(115, temps.cpuT + 5);
-        targetGpu = stage === 1 ? 42 : stage === 2 ? temps.gpuT : Math.min(115, temps.gpuT + 6);
-      } else {
-        // В ИИ-тесте активно греются NPU, GPU-тензоры и память VRAM/ОЗУ
-        targetCpu = Math.max(45, temps.cpuT * 0.78);
-targetGpu = Math.min(115, temps.gpuT * 0.92 + 4);
+  canvas.onmousemove = e => {
+    if (!lastGraphSnapshot || !lastGraphSnapshot.histPerf.length) return;
+    const rect = canvas.getBoundingClientRect();
+    const rx = (e.clientX - rect.left) * (canvas.width / rect.width);
+const idx = Math.round(((rx - 5) / (canvas.width - 15)) * (lastGraphSnapshot.totalTicks - 1));
+hoverTickIdx = Math.max(0, Math.min(lastGraphSnapshot.histPerf.length - 1, idx));
+drawBenchmarkChart(lastGraphSnapshot, hoverTickIdx);
+};
+canvas.onmouseleave = () => {
+hoverTickIdx = -1;
+drawBenchmarkChart(lastGraphSnapshot, -1);
+};
+function startSuite() {
+stopBench();
+runBtn.disabled = true;
+reportBox.style.display = 'none';
+hoverTickIdx = -1;
+const prevWorkload = state.workload;
+const mode = document.getElementById('benchModeSel').value;
+const resKey = document.getElementById('benchResSel').value;      // '1080p' | '1440p' | '4k'
+const presetKey = document.getElementById('benchPresetSel').value;// 'low' | 'med' | 'high' | 'ultra'
+const fgMult = parseInt(document.getElementById('benchFgSel').value, 10) || 1;
+const durSec = parseInt(document.getElementById('benchDurSel').value, 10) || 15;
+const useRt = document.getElementById('benchRtChk').checked;
+const totalTicks = durSec * 5;
+const thermalInertia = calcThermalMassInertia(durSec);
+// Раздельная физика: разрешение бьёт по шейдерам GPU и VRAM, пресет графики — по CPU (геометрия) + GPU
+const resGpuScale = resKey === '1080p' ? 1.0 : resKey === '1440p' ? 0.68 : 0.42;
+const resBwReqMult = resKey === '1080p' ? 1.0 : resKey === '1440p' ? 1.45 : 2.15;
+const presetCpuScale = presetKey === 'low' ? 1.25 : presetKey === 'med' ? 1.08 : presetKey === 'high' ? 0.94 : 0.80;
+const presetGpuScale = presetKey === 'low' ? 1.35 : presetKey === 'med' ? 1.12 : presetKey === 'high' ? 0.95 : 0.78;
+const baseSim = simulate();
+let rawCpuPower = 0, rawGpuPower = 0, rawNpuTops = 0;
+state.sockets.forEach(s => {
+const sr = baseSim.socketResults.get(s.id);
+const limitFactor = sr && sr.isPowerLimited ? (1 - sr.throttlePct / 100) : 1.0;
+s.chiplets.forEach(c => {
+const nBonus = c.node === 2 ? 1.18 : c.node === 3 ? 1.12 : c.node === 4 ? 1.06 : c.node === 5 ? 1.0 : 0.92;
+const armMult = c.arch === 'arm' ? 0.94 : 1.0;
+const chipLim = (c.plEnabled && sr && sr.chipletStats.get(c.id)?.isPowerLimited)
+? (1 - (sr.chipletStats.get(c.id).throttlePct || 0) / 100)
+: 1.0;
+const totLim = limitFactor * chipLim;
+c.blocks.forEach(b => {
+if (b.type === 'pcore') {
+const f = (state.boostEnabled ? b.boost : b.base) * totLim;
+rawCpuPower += f * 24 * nBonus * armMult * (1 + (b.l2 || 1024) / 8192);
+} else if (b.type === 'ecore') {
+const f = (state.boostEnabled ? b.boost : b.base) * totLim;
+rawCpuPower += f * 9.5 * nBonus * armMult;
+} else if (b.type === 'gpu') {
+const f = ((state.boostEnabled ? b.boost : b.base) / 1000) * totLim;
+rawGpuPower += f * 62 * ((b.w * b.h) / 6) * nBonus * (1 + (b.l2 || 4096) / 16384);
+} else if (b.type === 'npu') {
+rawNpuTops += (b.w * b.h) * 64 * nBonus * totLim;
 }
-// При длительном тесте (30-60с) радиаторы постепенно насыщаются теплом (+до 5°C к концу)
-const heatSoak = durSec > 12 ? (prog * (durSec === 60 ? 5.5 : 3.0)) : 0;
-curCpuT += ((targetCpu + heatSoak) - curCpuT) * thermalInertia + (Math.random() * 1.1 - 0.55);
-curGpuT += ((targetGpu + heatSoak) - curGpuT) * thermalInertia + (Math.random() * 1.1 - 0.55);
+});
+});
+});
+const hasNpuForFg = rawNpuTops >= 32;
+const activeFg = (fgMult > 1 && hasNpuForFg) ? fgMult : 1;
+const cacheGain = 1 + ((baseSim.hitRate || 60) / 210);
+const icPen = state.sockets.some(s => s.chiplets.length > 1) ? (1 - (baseSim.icLat || 6) * 0.005) : 1;
+const latPen = Math.max(0.78, 1 - Math.max(0, (baseSim.totalMemLatency || 65) - 65) * 0.003);
+const rtMult = useRt ? (1 - Math.max(0.05, 0.36 - (baseSim.totalRT || 0) * 0.004) + Math.min(0.28, rawNpuTops * 0.0012)) : 1.0;
+let tick = 0;
+let curCpuT = 40, curGpuT = 40;
+let peakCpuT = 40, peakGpuT = 40, peakVramT = 40, peakVrmT = 40;
+let peakNoiseDb = 0, noiseSum = 0;
+let fpsSum = 0, renderPtsSum = 0, tokSum = 0;
+let histPerf = [], histTemp = [], histNoise = [], histScene = [];
+const mFpsLbl = document.getElementById('bmFpsLbl');
+const mFps = document.getElementById('bmFps');
+const mCpuT = document.getElementById('bmCpuT');
+const mNoise = document.getElementById('bmNoise');
+const mPwr = document.getElementById('bmPwr');
+mFpsLbl.textContent = mode === 'ai_llm' ? 'Скорость LLM (NPU)' : mode === 'cpu_render' ? 'Рендер (CPU Multi)' : ('Кадры (FG ' + (activeFg > 1 ? ('x' + activeFg) : 'Выкл') + ')');
+timer = setInterval(() => {
+tick++;
+const prog = tick / totalTicks;
+// Определяем фазу сценария и профили нагрузки CPU / GPU
+let sceneName = '';
+let cpuDemand = 1.0, gpuDemand = 1.0;
+if (mode === 'ai_llm') {
+state.workload = 'allcore';
+const llmName = resKey === '1080p' ? 'Llama-8B' : resKey === '1440p' ? 'Qwen-32B' : 'Llama-70B';
+sceneName = 'Инференс ' + llmName;
+cpuDemand = 0.45; gpuDemand = 0.85;
+banner.textContent = 'ИИ-СЦЕНАРИЙ (' + Math.round(prog * 100) + '%): Генерация токенов ' + llmName + '...';
+banner.style.color = '#2dd4bf';
+} else if (mode === 'cpu_render') {
+state.workload = 'allcore';
+sceneName = prog < 0.3 ? 'Построение BVH' : prog < 0.8 ? 'Трассировка лучей CPU' : 'Финальный денойзинг';
+cpuDemand = 1.0; gpuDemand = 0.15;
+banner.textContent = 'РЕНДЕРИНГ (' + Math.round(prog * 100) + '%): ' + sceneName + '...';
+banner.style.color = '#60a5fa';
+} else {
+if (prog <= 0.20) {
+state.workload = 'allcore';
+sceneName = 'Загрузка уровня (CPU+SSD)';
+cpuDemand = 0.92; gpuDemand = 0.22;
+banner.style.color = '#38bdf8';
+} else if (prog <= 0.45) {
+state.workload = 'gaming';
+sceneName = 'Меню / Открытый мир';
+cpuDemand = 0.65; gpuDemand = 0.72;
+banner.style.color = '#34d399';
+} else if (prog <= 0.75) {
+state.workload = 'gaming';
+sceneName = 'Взрывы и частицы (GPU Пик)';
+cpuDemand = 0.78; gpuDemand = 1.05;
+banner.style.color = '#c084fc';
+} else {
+state.workload = 'allcore';
+sceneName = 'Финальный босс (CPU+GPU Стресс)';
+cpuDemand = 1.0; gpuDemand = 1.05;
+banner.style.color = '#f87171';
+}
+banner.textContent = 'ИГРОВАЯ СЕССИЯ (' + Math.round(prog * 100) + '%): ' + sceneName;
+}
+state.lastMaxTemp = Math.round(Math.max(curCpuT, curGpuT));
+const sim = simulate();
+const temps = getSeparateTemps(sim);
+const targetCpu = Math.min(115, 36 + (temps.cpuT - 36) * cpuDemand);
+const targetGpu = temps.hasGpu ? Math.min(115, 36 + (temps.gpuT - 36) * gpuDemand) : 36;
+const heatSoak = durSec > 15 ? (prog * (durSec === 60 ? 5.5 : 2.8)) : 0;
+curCpuT += ((targetCpu + heatSoak) - curCpuT) * thermalInertia + (Math.random() * 0.9 - 0.45);
+curGpuT += ((targetGpu + heatSoak) - curGpuT) * thermalInertia + (Math.random() * 0.9 - 0.45);
 const rCpuT = Math.round(curCpuT), rGpuT = Math.round(curGpuT);
 const maxChipT = Math.max(rCpuT, rGpuT);
 if (rCpuT > peakCpuT) peakCpuT = rCpuT;
@@ -258,52 +438,43 @@ if (sim.maxVrmTemp > peakVrmT) peakVrmT = sim.maxVrmTemp;
 const curNoise = sim.totalNoiseDb || 0;
 if (curNoise > peakNoiseDb) peakNoiseDb = curNoise;
 noiseSum += curNoise;
-// Средние обороты кулеров
-const fans = state.coolFans || Array.of();
-const avgFanRpm = fans.length
-? Math.round(fans.reduce((acc, f) => acc + (f.liveRpmPct !== undefined ? f.liveRpmPct : f.rpmPct), 0) / fans.length)
-: 0;
+const fans = state.coolFans || [];
+const avgFanRpm = fans.length ? Math.round(fans.reduce((acc, f) => acc + (f.liveRpmPct !== undefined ? f.liveRpmPct : f.rpmPct), 0) / fans.length) : 0;
 const cpuThrot = rCpuT > 92 ? Math.max(0.55, 1 - (rCpuT - 92) * 0.035) : 1.0;
 const gpuThrot = rGpuT > 90 ? Math.max(0.55, 1 - (rGpuT - 90) * 0.035) : 1.0;
-const bwFactor = Math.min(1.05, ((sim.peakBW || 100) * cacheGain) / Math.max(45, rawGpuPower * 1.35 + rawCpuPower * 0.3));
+const bwReq = Math.max(45, (rawGpuPower * 1.25 * resBwReqMult) + rawCpuPower * 0.25);
+const bwFactor = Math.min(1.05, ((sim.peakBW || 100) * cacheGain) / bwReq);
 let curVal = 0;
 if (mode === 'ai_llm') {
-// Генерация токенов LLM упирается в пропускную способность памяти (чтение весов) и мощность NPU + GPU
-const memAvailableGB = (sim.gpuMemGB || 0) + (sim.cpuMemGB || 0) * 0.65;
-const reqMemGB = resMult === 1.0 ? 6 : resMult === 0.65 ? 20 : 42;
-const memFitPen = memAvailableGB >= reqMemGB ? 1.0 : Math.max(0.25, memAvailableGB / reqMemGB);
-const computeTok = (rawNpuTops * 0.22 + rawGpuPower * 0.14) * resMult;
-const bwTok = ((sim.peakBW || 80) * 0.28) * resMult;
-const rawTok = Math.min(computeTok * 1.25, (computeTok * 0.45 + bwTok * 0.55)) * memFitPen * gpuThrot * (0.97 + Math.random() * 0.06);
-const tokPerSec = Math.max(2, +rawTok.toFixed(1));
-tokSum += tokPerSec;
-curVal = tokPerSec;
-mFps.textContent = tokPerSec + ' tok/s';
-} else {
-const stage = prog <= 0.33 ? 1 : prog <= 0.66 ? 2 : 3;
-if (stage === 1) {
-stage1Ticks++;
-const pts = Math.round(rawCpuPower * cacheGain * icPen * latPen * cpuThrot * 18 * (0.97 + Math.random() * 0.06));
-cpuScoreSum += pts;
-curVal = Math.round(pts / 110);
+const memAvailGB = (sim.gpuMemGB || 0) + (sim.cpuMemGB || 0) * 0.65;
+const reqMemGB = resKey === '1080p' ? 6 : resKey === '1440p' ? 20 : 42;
+const memFit = memAvailGB >= reqMemGB ? 1.0 : Math.max(0.25, memAvailGB / reqMemGB);
+const resScale = resKey === '1080p' ? 1.0 : resKey === '1440p' ? 0.62 : 0.35;
+const compTok = (rawNpuTops * 0.22 + rawGpuPower * 0.14) * resScale;
+const bwTok = ((sim.peakBW || 80) * 0.28) * resScale;
+const tok = Math.max(2, +(Math.min(compTok * 1.25, compTok * 0.45 + bwTok * 0.55) * memFit * gpuThrot * (0.97 + Math.random() * 0.06)).toFixed(1));
+tokSum += tok;
+curVal = tok;
+mFps.textContent = tok + ' tok/s';
+} else if (mode === 'cpu_render') {
+const pts = Math.round(rawCpuPower * cacheGain * icPen * latPen * cpuThrot * 22 * (0.97 + Math.random() * 0.06));
+renderPtsSum += pts;
+curVal = pts;
 mFps.textContent = pts + ' pts';
-} else if (stage === 2) {
-stage2Ticks++;
-const fps = Math.max(8, Math.round(rawGpuPower * resMult * bwFactor * rtMult * gpuThrot * 0.88 * (0.96 + Math.random() * 0.08)));
-gpuScoreSum += fps * 125;
-curVal = fps;
-mFps.textContent = fps + ' FPS';
 } else {
-stage3Ticks++;
-const cpuFps = Math.max(12, rawCpuPower * cacheGain * icPen * latPen * cpuThrot * 0.74);
-const gpuFps = Math.max(8, rawGpuPower * resMult * bwFactor * rtMult * gpuThrot * 0.84);
-const combFps = Math.round(Math.min(cpuFps * 1.12, gpuFps) * (0.96 + Math.random() * 0.08));
-combFpsSum += combFps;
-curVal = combFps;
-mFps.textContent = combFps + ' FPS';
+// Игровой сценарий: раздельный расчёт упора в CPU (геометрия/физика) и GPU (разрешение/шейдеры/VRAM)
+const sceneFpsMult = prog <= 0.20 ? 1.45 : prog <= 0.45 ? 1.25 : prog <= 0.75 ? 0.88 : 0.82;
+const cpuLimitFps = Math.max(15, rawCpuPower * cacheGain * icPen * latPen * cpuThrot * presetCpuScale * 0.85 * sceneFpsMult);
+const gpuLimitFps = rawGpuPower > 0
+? Math.max(8, rawGpuPower * resGpuScale * presetGpuScale * bwFactor * rtMult * gpuThrot * 0.92 * sceneFpsMult)
+: 0;
+const baseFps = rawGpuPower > 0 ? Math.min(cpuLimitFps, gpuLimitFps) * (0.96 + Math.random() * 0.08) : 0;
+const finalFps = Math.round(baseFps * (activeFg === 1 ? 1.0 : activeFg === 2 ? 1.82 : 2.55));
+fpsSum += finalFps;
+curVal = finalFps;
+mFps.textContent = rawGpuPower > 0 ? (finalFps + ' FPS') : '0 FPS (Нет GPU)';
 }
-}
-mCpuT.textContent = rCpuT + '° / ' + rGpuT + '°C';
+mCpuT.textContent = rCpuT + '° / ' + (temps.hasGpu ? (rGpuT + '°C') : 'N/A');
 mCpuT.className = maxChipT >= 92 ? 'hot' : maxChipT >= 80 ? 'warn' : 'ok';
 mNoise.textContent = curNoise > 0 ? (avgFanRpm + '% • ' + curNoise + ' дБА') : '0% • 0 дБА';
 mNoise.className = curNoise >= 48 ? 'hot' : curNoise >= 38 ? 'warn' : 'ok';
@@ -311,33 +482,13 @@ mPwr.textContent = sim.totalPwr + 'Вт / ' + sim.maxVrmTemp + '°';
 histPerf.push(curVal);
 histTemp.push(maxChipT);
 histNoise.push(curNoise);
-// Отрисовка живого графика (Скорость + Температура + Шум дБА)
-const ctx = canvas.getContext('2d');
-ctx.clearRect(0, 0, canvas.width, canvas.height);
-ctx.strokeStyle = '#1f2430'; ctx.lineWidth = 1;
-for (let g = 1; g < 4; g++) { ctx.beginPath(); ctx.moveTo(0, g * 44); ctx.lineTo(580, g * 44); ctx.stroke(); }
-if (mode === 'suite') {
-ctx.strokeStyle = '#374151'; ctx.setLineDash(Array.of(4, 4));
-Array.of(193, 386).forEach(vx => { ctx.beginPath(); ctx.moveTo(vx, 0); ctx.lineTo(vx, 175); ctx.stroke(); });
-ctx.setLineDash(Array.of());
-}
-const drawLine = (arr, maxV, col, w) => {
-ctx.strokeStyle = col; ctx.lineWidth = w; ctx.beginPath();
-arr.forEach((v, i) => {
-const x = (i / Math.max(1, totalTicks - 1)) * 570 + 5;
-const y = 165 - (Math.min(maxV, v) / maxV) * 145;
-if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-});
-ctx.stroke();
+histScene.push(sceneName);
+lastGraphSnapshot = {
+mode, totalTicks,
+maxPerf: Math.max(120, ...histPerf) * 1.15,
+histPerf, histTemp, histNoise, histScene
 };
-const maxPerf = Math.max(120, ...histPerf) * 1.15;
-drawLine(histPerf, maxPerf, '#10b981', 2.5);
-drawLine(histTemp, 115, '#f43f5e', 2);
-drawLine(histNoise, 65, '#38bdf8', 1.8);
-ctx.font = '11px sans-serif';
-ctx.fillStyle = '#10b981'; ctx.fillText(mode === 'ai_llm' ? '— Токены/сек' : '— FPS / Скорость', 10, 15);
-ctx.fillStyle = '#f43f5e'; ctx.fillText('— Пик темп. (°C)', 135, 15);
-ctx.fillStyle = '#38bdf8'; ctx.fillText('— Шум СО (дБА)', 255, 15);
+drawBenchmarkChart(lastGraphSnapshot, hoverTickIdx);
 if (tick >= totalTicks) {
 stopBench();
 state.workload = prevWorkload;
@@ -354,64 +505,35 @@ gridRep.append(r);
 };
 if (mode === 'ai_llm') {
 const avgTok = +(tokSum / totalTicks).toFixed(1);
-const aiScore = Math.round(avgTok * (resMult === 1.0 ? 85 : resMult === 0.65 ? 210 : 480));
-banner.textContent = '✓ ИИ-тест (' + durSec + 'с) завершен! Средняя скорость: ' + avgTok + ' tok/s (' + aiScore + ' AI pts)';
+banner.textContent = '✓ ИИ-сценарий завершён! Средняя скорость: ' + avgTok + ' tok/s';
 banner.style.color = '#2dd4bf';
-const rTitle = el('div', '', 'Отчет ИИ-бенчмарка LLM (' + durSec + ' сек • NPU: ' + Math.round(rawNpuTops) + ' TOPS)');
-rTitle.style.cssText = 'font-weight:700;font-size:13px;color:#fff;border-bottom:1px solid #2c3240;padding-bottom:4px;';
 addRep('Генерация токенов:', avgTok + ' tok/s', 'ok');
-addRep('Пик темп. CPU / GPU:', peakCpuT + '° / ' + peakGpuT + '°C', Math.max(peakCpuT, peakGpuT) >= 90 ? 'hot' : 'ok');
-addRep('Шум СО (Средн. / Пик):', avgNoiseDb + ' / ' + peakNoiseDb + ' дБА', peakNoiseDb >= 48 ? 'hot' : peakNoiseDb >= 38 ? 'warn' : 'ok');
+addRep('Пик CPU / GPU:', peakCpuT + '° / ' + (temps.hasGpu ? (peakGpuT + '°C') : 'N/A'), maxChipT >= 90 ? 'hot' : 'ok');
+addRep('Шум СО (Средн. / Пик):', avgNoiseDb + ' / ' + peakNoiseDb + ' дБА', peakNoiseDb >= 48 ? 'hot' : 'ok');
 addRep('Пик VRAM / VRM:', peakVramT + '° / ' + peakVrmT + '°C', (peakVramT >= 95 || peakVrmT >= 100) ? 'hot' : 'ok');
-let verdict = 'Отличный ИИ-ускоритель: NPU и пропускная способность памяти сбалансированы.';
-if (rawNpuTops < 64) verdict = 'На плате мало или нет тензорных блоков NPU — генерация идет силами шейдеров.';
-else if (peakNoiseDb >= 48) verdict = 'Система охлаждения слишком шумная (' + peakNoiseDb + ' дБА) — смягчите кривую кулеров или добавьте радиатор.';
-else if (Math.max(peakCpuT, peakGpuT) >= 90) verdict = 'Тепловой троттлинг при длительном прогоне (' + durSec + 'с)! Усильте отвод тепла.';
-const vLine = el('div', '', 'Вердикт: ' + verdict);
-vLine.style.cssText = 'font-size:11px;color:#fbbf24;margin-top:2px;';
-reportBox.append(rTitle, gridRep, vLine);
+} else if (mode === 'cpu_render') {
+const avgPts = Math.round(renderPtsSum / totalTicks);
+banner.textContent = '✓ Рендеринг завершён! Итоговый рейтинг: ' + avgPts + ' pts';
+banner.style.color = '#60a5fa';
+addRep('Средний балл рендера:', avgPts + ' pts', 'ok');
+addRep('Пик CPU Package:', peakCpuT + ' °C', peakCpuT >= 92 ? 'hot' : 'ok');
+addRep('Шум СО (Средн. / Пик):', avgNoiseDb + ' / ' + peakNoiseDb + ' дБА', peakNoiseDb >= 48 ? 'hot' : 'ok');
+addRep('Пик нагрева VRM:', peakVrmT + ' °C', peakVrmT >= 100 ? 'hot' : 'ok');
 } else {
-const avgCpuScore = Math.round(cpuScoreSum / Math.max(1, stage1Ticks));
-const avgGpuScore = Math.round(gpuScoreSum / Math.max(1, stage2Ticks));
-const avgCombFps = Math.round(combFpsSum / Math.max(1, stage3Ticks));
-const totalScore = Math.round((avgCpuScore * 0.35) + (avgGpuScore * 0.5) + (avgCombFps * 45));
-banner.textContent = '✓ Тест (' + durSec + 'с) завершен! Рейтинг: ' + totalScore + ' баллов • Пик шума: ' + peakNoiseDb + ' дБА';
+const avgFps = Math.round(fpsSum / totalTicks);
+const fgNote = fgMult > 1 && !hasNpuForFg ? ' (FG недоступен: нет NPU)' : (activeFg > 1 ? (' (FG x' + activeFg + ')') : '');
+banner.textContent = '✓ Игровая сессия (' + resKey.toUpperCase() + ', ' + presetKey + ') • Средний FPS: ' + avgFps + fgNote;
 banner.style.color = '#34d399';
-const rTitle = el('div', '', 'Итоговый отчет (' + durSec + ' сек • ' + (useRt ? 'RT + DLSS' : 'Raster') + ')');
-rTitle.style.cssText = 'font-weight:700;font-size:13px;color:#fff;border-bottom:1px solid #2c3240;padding-bottom:4px;';
-addRep('Баллы CPU (Этап 1):', avgCpuScore + ' pts', 'ok');
-addRep('Пик темп. CPU / GPU:', peakCpuT + '° / ' + peakGpuT + '°C', Math.max(peakCpuT, peakGpuT) >= 90 ? 'hot' : 'ok');
-addRep('Баллы GPU (Этап 2):', avgGpuScore + ' pts', 'ok');
-addRep('Шум СО (Средн. / Пик):', avgNoiseDb + ' / ' + peakNoiseDb + ' дБА', peakNoiseDb >= 48 ? 'hot' : peakNoiseDb >= 38 ? 'warn' : 'ok');
-addRep('Совместный FPS (Этап 3):', avgCombFps + ' FPS', 'ok');
+addRep('Средний FPS' + fgNote + ':', avgFps + ' FPS', avgFps > 0 ? 'ok' : 'hot');
+addRep('Пик CPU / GPU:', peakCpuT + '° / ' + (temps.hasGpu ? (peakGpuT + '°C') : 'N/A'), Math.max(peakCpuT, peakGpuT) >= 90 ? 'hot' : 'ok');
+addRep('Шум СО (Средн. / Пик):', avgNoiseDb + ' / ' + peakNoiseDb + ' дБА', peakNoiseDb >= 48 ? 'hot' : 'ok');
 addRep('Пик VRAM / VRM:', peakVramT + '° / ' + peakVrmT + '°C', (peakVramT >= 95 || peakVrmT >= 100) ? 'hot' : 'ok');
-let verdict = 'Отличный баланс производительности, тишины и температур.';
-if (peakCpuT >= 92 || peakGpuT >= 90) verdict = 'Перегрев чипов в совместной нагрузке! Поднимите кривую кулеров или усильте радиаторы.';
-else if (peakNoiseDb >= 48) verdict = 'Высокий уровень шума (' + peakNoiseDb + ' дБА)! Попробуйте снизить макс. обороты кривой или FPI радиатора.';
-else if (peakVrmT >= 100 || peakVramT >= 95) verdict = 'Перегрев обвязки (VRAM или VRM)! Накройте их пластинами с термопрокладками.';
-else if (bwFactor < 0.82) verdict = 'Упор в пропускную способность памяти! Увеличьте ширину шины VRAM или L3-кэш.';
-const vLine = el('div', '', 'Вердикт: ' + verdict);
-vLine.style.cssText = 'font-size:11px;color:#fbbf24;margin-top:2px;';
-reportBox.append(rTitle, gridRep, vLine);
 }
-       const mdBtn = el('button', '', '📋 Скопировать отчёт в Markdown');
-        mdBtn.style.marginTop = '4px';
-        mdBtn.onclick = () => {
-          const nodesList = Array.from(new Set(state.sockets.flatMap(s => s.chiplets.map(c => c.node + 'нм')))).join(' + ');
-          const mdText = '### Отчёт ChipForge Lab\n' +
-            '- **Конфигурация:** ' + state.sockets.length + ' сокета (' + nodesList + '), ' + sim.totalArea + ' мм²\n' +
-            '- **Память:** ОЗУ ' + sim.cpuMemGB + ' ГБ (' + sim.cpuBus + '-bit) | VRAM ' + sim.gpuMemGB + ' ГБ (' + sim.gpuBus + '-bit, ' + sim.peakBW + ' ГБ/с)\n' +
-            '- **Охлаждение и шум:** отвод ' + sim.coolingPerf.effectiveCoolingW + ' Вт | пик шума ' + peakNoiseDb + ' дБА\n' +
-            '- **Результат (' + durSec + 'с):** ' + banner.textContent.replace('✓ ', '') + '\n' +
-            '- **Пик температур:** CPU ' + peakCpuT + '°C | GPU ' + (temps.hasGpu ? (peakGpuT + '°C') : 'N/A') + ' | VRAM ' + peakVramT + '°C | VRM ' + peakVrmT + '°C';
-          if (navigator.clipboard) navigator.clipboard.writeText(mdText);
-          mdBtn.textContent = '✓ Скопировано в буфер обмена!';
-          setTimeout(() => { mdBtn.textContent = '📋 Скопировать отчёт в Markdown'; }, 2000);
-        };
-        reportBox.append(mdBtn);
-      }
-    }, 200);
-  }
-
-  render();
+const tipLine = el('div', '', '💡 Наведите курсор мыши на график выше, чтобы посмотреть точную телеметрию по секундам.');
+tipLine.style.cssText = 'font-size:11px;color:#94a3b8;margin-top:2px;';
+reportBox.append(gridRep, tipLine);
+}
+}, 200);
+}
+render();
 })();

@@ -9,9 +9,10 @@ const DIR_VEC = {
 
 /* 1. Аэродинамика воздушных потоков на Уровне -1 */
 function computeAirflowField(estTotalPwr) {
-  const m = state.coolMargin || 6;
-  const gridW = state.pcbW + m * 2;
-  const gridH = state.pcbH + m * 2;
+  const cz = getCoolZoneBounds();
+  const m = cz.m;
+  const gridW = cz.gridW;
+  const gridH = cz.gridH;
   const fans = state.coolFans || [];
   const rads = state.coolRads || [];
   const ducts = state.coolDucts || [];
@@ -40,7 +41,8 @@ function computeAirflowField(estTotalPwr) {
     const isBlower = (fan.ftype || 'blower') === 'blower';
     const rpmNorm = (fan.rpmPct || 65) / 100;
     const sizeGain = Math.sqrt((fan.w * fan.h) / 64);
-    const baseVelocity = rpmNorm * (isBlower ? 1.45 : 1.05) * sizeGain * velMult;
+    const zAirGain = Math.pow((fan.z || 8) / 8, 0.45);
+    const baseVelocity = rpmNorm * (isBlower ? 1.45 : 1.05) * sizeGain * velMult * zAirGain;
     const noz = isBlower ? (fan.nozzle || 0) : 0;
 
     let emitters = [];
@@ -236,6 +238,25 @@ function evaluateCoolingSystem(aero) {
     });
   });
 
+  // Прямой тепловой контакт пластин (spreaders) и пяток (plates) с радиаторами без трубок
+  let directSpreaderRadW = 0;
+  rads.forEach(rad => {
+    let directContactArea = 0;
+    spreaders.forEach(sp => {
+      const ix = Math.min(rad.x + rad.w, sp.x + sp.w) - Math.max(rad.x, sp.x);
+      const iy = Math.min(rad.y + rad.h, sp.y + sp.h) - Math.max(rad.y, sp.y);
+      if (ix >= 0 && iy >= 0 && (ix > 0 || iy > 0)) {
+        const area = Math.max(2, ix * iy);
+        const matBonus = sp.mat === 'copper' ? 1.25 : 1.0;
+        directContactArea += area * 0.55 * matBonus;
+      }
+    });
+    if (directContactArea > 0) {
+      radCoverageCells.set(rad.id, (radCoverageCells.get(rad.id) || 0) + directContactArea);
+      directSpreaderRadW += Math.round(directContactArea * 3.8);
+    }
+  });
+
   // Заполнение радиаторов трубками и расчет мощности каждого радиатора
   let radPipeFillPct = new Map();
   let totalRadWatts = 0;
@@ -252,7 +273,9 @@ function evaluateCoolingSystem(aero) {
     const airNorm = Math.min(2.1, rawAir * 0.42);
     const fpiMult = 0.8 + ((rad.fpi || 18) / 24) * 0.4;
     const fillRatio = Math.max(0.15, fill);
-    const watts = Math.round(radArea * 0.65 * matMult * airNorm * fpiMult * fillRatio);
+    const zHeight = rad.z || 8;
+    const zGain = Math.pow(zHeight / 8, 0.65); // выше стек рёбер -> больше площадь рассеивания
+    const watts = Math.round(radArea * 0.65 * matMult * airNorm * fpiMult * fillRatio * zGain);
 
     totalRadWatts += watts;
     radOutputs.push({ id: rad.id, watts, airflow: +rawAir.toFixed(2) });
@@ -266,12 +289,32 @@ function evaluateCoolingSystem(aero) {
     return acc + Math.round((sp.w * sp.h) * 0.055 * matMult * pDef.passiveEff);
   }, 0));
 
-  const effectivePipeTransferW = Math.min(totalConnectedW, totalRadWatts);
+  const effectivePipeTransferW = Math.min(totalConnectedW + directSpreaderRadW, totalRadWatts);
   const effectiveCoolingW = Math.max(
     8,
     effectivePipeTransferW + passivePlateW + passiveSpreaderW
   );
 
+  let maxCoolHeightMm = 0;
+  plates.forEach(pl => {
+    const h = (pl.z || 2.5) + 3.0; // пятка + сплющенная трубка сверху
+    if (h > maxCoolHeightMm) maxCoolHeightMm = h;
+  });
+  spreaders.forEach(sp => {
+    const h = (sp.z || 1.5) + 1.0;
+    if (h > maxCoolHeightMm) maxCoolHeightMm = h;
+  });
+  rads.forEach(r => {
+    const h = r.z || 8;
+    if (h > maxCoolHeightMm) maxCoolHeightMm = h;
+  });
+  (state.coolFans || []).forEach(f => {
+    const h = f.z || 8;
+    if (h > maxCoolHeightMm) maxCoolHeightMm = h;
+  });
+  maxCoolHeightMm = +maxCoolHeightMm.toFixed(1);
+  const zLimit = state.chassisZLimitMm || 14;
+  const isZConflict = maxCoolHeightMm > zLimit;
 
   return {
     effectiveCoolingW,
@@ -280,13 +323,16 @@ function evaluateCoolingSystem(aero) {
     activePipesCount,
     radOutputs,
     pipeStats,
+    isZConflict,
+    maxCoolHeightMm,
     radPipeFillPct
   };
 }
 
 /* 3. Главная функция симуляции всей системы */
 function simulate() {
-  const m = state.coolMargin || 6;
+  const cz = getCoolZoneBounds();
+  const m = cz.m;
   const workload = state.workload || 'gaming';
   const isIdle = workload === 'idle';
   const plates = state.coolPlates || [];
@@ -468,8 +514,8 @@ cst.maxTemp = 35;
 cst.coolCoverPct = 100;
 return;
 }
-const cx = s.x + c.x + m;
-const cy = s.y + c.y + m;
+const cx = (s.x - cz.ox) + c.x + m;
+const cy = (s.y - cz.oy) + c.y + m;
 const blocks = c.blocks || [];
 const tsvBlocks = blocks.filter(b => b.type === 'tsv');
 let rawBlockTemps = new Map();
@@ -531,7 +577,8 @@ t += (1 - totalCov) * (24 + pDens * 10.5 + cst.pwr * 0.35);
 }
 rawBlockTemps.set(b.id, t);
 });
-// Теплопроводность кремния между соседними блоками
+// Теплопроводность кремния k_Si = 150 Вт/(м·К) с учётом реальной длины границы контакта блоков
+const K_SILICON = 150.0; // Вт/(м·К)
 let chipMaxT = 36;
 blocks.forEach(b => {
 const br = cst.blocks.get(b.id);
@@ -541,8 +588,18 @@ blocks.forEach(other => {
 if (other.id === b.id) return;
 const otherT = rawBlockTemps.get(other.id) || 40;
 if (otherT > myT) {
-const d = Math.hypot((b.x + b.w / 2) - (other.x + other.w / 2), (b.y + b.h / 2) - (other.y + other.h / 2));
-if (d < 3.0) neighborPush += (otherT - myT) * (0.25 / Math.max(0.9, d));
+  // Считаем длину общей границы (или зазор) между блоками в клетках
+  const overlapX = Math.max(0, Math.min(b.x + b.w, other.x + other.w) - Math.max(b.x, other.x));
+  const overlapY = Math.max(0, Math.min(b.y + b.h, other.y + other.h) - Math.max(b.y, other.y));
+  const gapX = Math.max(0, Math.max(b.x - (other.x + other.w), other.x - (b.x + b.w)));
+  const gapY = Math.max(0, Math.max(b.y - (other.y + other.h), other.y - (b.y + b.h)));
+  const edgeGap = Math.hypot(gapX, gapY);
+
+  if (edgeGap < 2.2) {
+    const contactSpan = edgeGap === 0 ? Math.max(overlapX, overlapY, 0.5) : 0.4;
+    const siConductance = (K_SILICON / 150.0) * (contactSpan / Math.max(0.75, 1 + edgeGap * 1.4));
+    neighborPush += (otherT - myT) * Math.min(0.45, 0.16 * siConductance);
+  }
 }
 });
 // Прямой обдув кулером по всей площади блока
@@ -585,11 +642,24 @@ cst.maxTemp = Math.min(118, Math.round(cst.maxTemp + soak));
 if (cst.maxTemp > sockMaxTemp) sockMaxTemp = cst.maxTemp;
 }
 });
+// Модель выхода годных кристаллов Мёрфи: Y = ((1 - exp(-D0 * A)) / (D0 * A))^2 (учитывает кластеризацию дефектов)
+const calcMurphyYield = (d0, areaMm2) => {
+  const x = Math.max(0.0001, d0 * areaMm2);
+  const y = Math.pow((1 - Math.exp(-x)) / x, 2);
+  return Math.max(10, Math.min(99, Math.round(y * 100)));
+};
+
 const monoArea = chiplets.reduce((acc, c) => acc + c.w * c.h * 2.54, 0);
-const monoYield = Math.max(12, Math.round(100 * Math.exp(-0.0014 * monoArea)));
+const avgD0 = chiplets.length
+  ? chiplets.reduce((acc, c) => acc + (getProp(NODES, c.node)?.defectRate || 0.0012), 0) / chiplets.length
+  : 0.0012;
+const monoYield = calcMurphyYield(avgD0, monoArea);
 const avgMcmYield = chiplets.length
-? Math.round(chiplets.reduce((acc, c) => acc + 100 * Math.exp(-(getProp(NODES, c.node)?.defectRate || 0.001) * (c.w * c.h * 2.54)), 0) / chiplets.length)
-: 95;
+  ? Math.round(chiplets.reduce((acc, c) => {
+      const d0 = getProp(NODES, c.node)?.defectRate || 0.0012;
+      return acc + calcMurphyYield(d0, c.w * c.h * 2.54);
+    }, 0) / chiplets.length)
+  : 96;
 socketResults.set(s.id, {
 totalArea: +sockArea.toFixed(1),
 totalPwr: +sockRawPwr.toFixed(1),
@@ -729,7 +799,7 @@ sock: bestSock
 
   chokes.forEach(ch => {
     const chW = ch.w || 1, chH = ch.h || 2;
-    const cx = ch.x + m, cy = ch.y + m;
+    const cx = (ch.x - cz.ox) + m, cy = (ch.y - cz.oy) + m;
     const loadA = totalCorePhases > 0 ? Math.round((aggPwr / Math.max(1, chokes.length)) / 1.1) : 5;
     let cTemp = isIdle ? 38 : (46 + loadA * 0.45);
 
@@ -762,16 +832,13 @@ sock: bestSock
     const capGB = sd.capGB || 1024;
     const gen = sd.gen || 5;
     totalSsdGB += capGB;
-
     const availLanes = Math.max(0, totalPcieLanes - usedPcieLanes);
     const activeLanes = Math.min(4, availLanes);
     usedPcieLanes += 4;
-
     const baseSpeedMBs = gen === 5 ? 14200 : 7400;
     const laneMult = totalPcieLanes > 0 ? Math.max(0.25, activeLanes / 4) : 0.5;
     const capBonus = capGB >= 2048 ? 1.04 : 1.0;
-
-    const sx = sd.x + m, sy = sd.y + m;
+    const sx = (sd.x - cz.ox) + m, sy = (sd.y - cz.oy) + m;
     const sdPwr = isIdle ? 1.2 : +((gen === 5 ? 6.8 : 4.2) * (capGB >= 2048 ? 1.25 : 1.0)).toFixed(1);
     totalSsdPwr += sdPwr;
 
@@ -807,20 +874,16 @@ sock: bestSock
   const wifis = state.wifis || Array.of();
   let wifiDetails = Array.of();
   let totalWifiPwr = 0;
-
   wifis.forEach(wf => {
     const ww = wf.w || 4, wh = wf.h || 6;
     const wDef = getProp(WIFI_DEFS, wf.gen || 'wifi7') || WIFI_DEFS.wifi7;
     const availLanes = Math.max(0, totalPcieLanes - usedPcieLanes);
     const activeLanes = Math.min(wDef.lanes, availLanes);
     usedPcieLanes += wDef.lanes;
-
     const wfPwr = isIdle ? +(wDef.pwr * 0.35).toFixed(1) : wDef.pwr;
     totalWifiPwr += wfPwr;
-
-    const wx = wf.x + m, wy = wf.y + m;
+    const wx = (wf.x - cz.ox) + m, wy = (wf.y - cz.oy) + m;
     let wfTemp = isIdle ? 37 : (45 + wfPwr * 4.2);
-
     spreaders.forEach(sp => {
       const ix = Math.max(0, Math.min(wx + ww, sp.x + sp.w) - Math.max(wx, sp.x));
       const iy = Math.max(0, Math.min(wy + wh, sp.y + sp.h) - Math.max(wy, sp.y));
@@ -829,7 +892,6 @@ sock: bestSock
         wfTemp -= Math.round(pDef.drop * 0.8);
       }
     });
-
     const air = sampleBoxAir(wx, wy, ww, wh);
     if (air.avgSpeed > 0.08 && air.temp <= 45) wfTemp -= Math.min(8, Math.round(air.avgSpeed * 6));
 
@@ -844,7 +906,7 @@ sock: bestSock
     });
   });
 
-  const totalPwr = +(aggPwr + pcieLinkPwr + rawRamPwr + totalVrmLossW + totalSsdPwr + totalWifiPwr).toFixed(1);
+const totalPwr = +(aggPwr + totalVrmLossW + rawRamPwr + pcieLinkPwr + totalSsdPwr + totalWifiPwr).toFixed(1);
 // Температуры медных пяток для взаимного теплообмена с пластинами и трубками
 const getPlateTemp = (pl) => {
 let maxT = 36;
@@ -852,7 +914,7 @@ state.sockets.forEach(s => {
 const sr = socketResults.get(s.id);
 (s.chiplets || []).forEach(c => {
 const cst = sr?.chipletStats?.get(c.id);
-const cx = s.x + c.x + m, cy = s.y + c.y + m;
+const cx = (s.x - cz.ox) + c.x + m, cy = (s.y - cz.oy) + c.y + m;
 if (Math.min(cx + c.w, pl.x + pl.w) > Math.max(cx, pl.x) && Math.min(cy + c.h, pl.y + pl.h) > Math.max(cy, pl.y)) {
 if (cst && cst.maxTemp > maxT) maxT = cst.maxTemp;
 }
@@ -874,7 +936,7 @@ return 0;
 // Температура банок памяти и VRM с учетом пластин, термопрокладок, трубок и обдува
 let maxRamTemp = 36;
 traceDetails.forEach(td => {
-const rx = td.x + m, ry = td.y + m;
+const rx = (td.x - cz.ox) + m, ry = (td.y - cz.oy) + m;
     let baseT = isIdle
       ? 40
       : (td.isGpu ? (76 + Math.min(22, totalPwr * 0.18)) : (48 + Math.min(14, totalPwr * 0.11))) + (hasMemVrm ? 0 : 7);
@@ -907,7 +969,7 @@ if (td.rTemp > maxRamTemp) maxRamTemp = td.rTemp;
 });
 let maxVrmTemp = 36;
 vrmDetails.forEach(vd => {
-const vx = vd.x + m, vy = vd.y + m;
+const vx = (vd.x - cz.ox) + m, vy = (vd.y - cz.oy) + m;
     const ampNow = vd.wPhase / 1.1;
     const overCurrent = ampNow > (vd.maxA || 90) ? (ampNow - vd.maxA) * 0.45 : 0;
     let vBase = isIdle ? 38 : (48 + vd.wPhase * 1.05 * (vd.heatMult || 1.0) + overCurrent);
@@ -926,6 +988,68 @@ if (pipes.length > 0 && plT < vBase) vBase -= Math.round((vBase - plT) * 0.4 * c
 else if (plT > vBase) vBase += Math.round((plT - vBase) * 0.28 * coup);
 }
 });
+  // Взаимный теплообмен между соприкасающимися пластинами (единый тепловой контур)
+  if (spreaders.length > 0) {
+    const spTemps = spreaders.map(sp => {
+      let maxT = 36;
+      traceDetails.forEach(td => {
+      const rx = (td.x - cz.ox) + m, ry = (td.y - cz.oy) + m;
+        if (Math.min(rx + td.w, sp.x + sp.w) > Math.max(rx, sp.x) && Math.min(ry + td.h, sp.y + sp.h) > Math.max(ry, sp.y)) {
+          if (td.rTemp > maxT) maxT = td.rTemp;
+        }
+      });
+      vrmDetails.forEach(vd => {
+      const vx = (vd.x - cz.ox) + m, vy = (vd.y - cz.oy) + m;
+        if (Math.min(vx + 2, sp.x + sp.w) > Math.max(vx, sp.x) && Math.min(vy + 2, sp.y + sp.h) > Math.max(vy, sp.y)) {
+          if (vd.temp > maxT) maxT = vd.temp;
+        }
+      });
+      plates.forEach(pl => {
+        if (getMetalCoupling(sp, pl) > 0) {
+          const plT = getPlateTemp(pl);
+          if (plT > maxT) maxT = plT;
+        }
+      });
+      const air = sampleBoxAir(sp.x, sp.y, sp.w, sp.h);
+      if (air.avgSpeed > 0.08 && air.temp <= 45) maxT -= Math.min(12, Math.round(air.avgSpeed * 8));
+      return Math.max(36, maxT);
+    });
+
+    // 2 прохода диффузии тепла по цепочке соприкасающихся пластин
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = 0; i < spreaders.length; i++) {
+        for (let j = i + 1; j < spreaders.length; j++) {
+          const coup = getMetalCoupling(spreaders[i], spreaders[j]);
+          if (coup > 0) {
+            const condMult = (spreaders[i].mat === 'copper' && spreaders[j].mat === 'copper') ? 0.42 : 0.30;
+            const diff = (spTemps[i] - spTemps[j]) * condMult * coup;
+            spTemps[i] -= diff;
+            spTemps[j] += diff;
+          }
+        }
+      }
+    }
+
+    // Передаём выровненную температуру пластин обратно на накрытые VRAM, VRM и SSD
+    spreaders.forEach((sp, idx) => {
+      const eqT = Math.round(spTemps[idx]);
+      traceDetails.forEach(td => {
+      const rx = (td.x - cz.ox) + m, ry = (td.y - cz.oy) + m;
+        if (Math.min(rx + td.w, sp.x + sp.w) > Math.max(rx, sp.x) && Math.min(ry + td.h, sp.y + sp.h) > Math.max(ry, sp.y)) {
+          td.rTemp = Math.round(td.rTemp * 0.45 + eqT * 0.55);
+        }
+      });
+      vrmDetails.forEach(vd => {
+      const vx = (vd.x - cz.ox) + m, vy = (vd.y - cz.oy) + m;
+        if (Math.min(vx + 2, sp.x + sp.w) > Math.max(vx, sp.x) && Math.min(vy + 2, sp.y + sp.h) > Math.max(vy, sp.y)) {
+          vd.temp = Math.round(vd.temp * 0.45 + eqT * 0.55);
+        }
+      });
+    });
+
+    maxRamTemp = traceDetails.reduce((acc, td) => Math.max(acc, td.rTemp), 36);
+    maxVrmTemp = vrmDetails.reduce((acc, vd) => Math.max(acc, vd.temp), 36);
+  }
 }
 });
   const air = sampleBoxAir(vx, vy, 2, 2);
@@ -1002,6 +1126,76 @@ const avgTraceMm = traceDetails.length ? Math.round(sumMm / traceDetails.length)
     });
   });
 
+  let totalInputCapW = 0;
+  let hasPwrConnector = false;
+  let portPcieLanes = 0;
+  let hasDisplayPort = false;
+  let maxPortTemp = 36;
+  const portDetails = [];
+
+  // Сначала считаем общую пропускную способность разъёмов питания
+  (state.ports || []).forEach(pt => {
+    const def = getProp(PORT_DEFS, pt.ptype) || PORT_DEFS.usb3;
+    if (def.kind === 'pwr') {
+      hasPwrConnector = true;
+      totalInputCapW += def.pwrW;
+    }
+  });
+
+  (state.ports || []).forEach(pt => {
+    const def = getProp(PORT_DEFS, pt.ptype) || PORT_DEFS.usb3;
+    const pw = pt.w || def.w, ph = pt.h || def.h;
+    if (def.kind === 'display') hasDisplayPort = true;
+    portPcieLanes += def.pcie || 0;
+
+    // Расчёт нагрева порта: силовые разъёмы греются от квадрата нагрузки (I²R), I/O — от трафика
+    let ptTemp = isIdle ? 36 : 41;
+    if (def.kind === 'pwr') {
+      const shareW = totalInputCapW > 0 ? totalPwr * (def.pwrW / totalInputCapW) : totalPwr;
+      const loadRatio = shareW / Math.max(1, def.pwrW);
+      ptTemp = isIdle ? 37 : (40 + Math.pow(loadRatio, 1.65) * 48);
+    } else if (def.kind === 'io') {
+      ptTemp = isIdle ? 36 : (42 + (def.pcie || 1) * 2.5);
+    }
+
+  const air = sampleBoxAir((pt.x - cz.ox) + m, (pt.y - cz.oy) + m, pw, ph);
+    if (air.avgSpeed > 0.08 && air.temp <= 45) ptTemp -= Math.min(10, Math.round(air.avgSpeed * 8));
+    ptTemp = Math.max(35, Math.min(115, Math.round(ptTemp)));
+    if (ptTemp > maxPortTemp) maxPortTemp = ptTemp;
+
+    portDetails.push({
+      id: pt.id, x: pt.x, y: pt.y, w: pw, h: ph,
+      ptype: pt.ptype, tag: def.tag, kind: def.kind, cls: def.cls,
+      pwrW: def.pwrW, pcie: def.pcie, temp: ptTemp
+    });
+  });
+
+  usedPcieLanes += portPcieLanes;
+  const isPwrPlugLimited = hasPwrConnector && totalPwr > totalInputCapW;
+  const noDisplayOutput = hasDisplayPort && aggALU <= 0;
+
+  if (isPwrPlugLimited && totalInputCapW > 0) {
+    const fixedAuxPwr = totalVrmLossW + rawRamPwr + pcieLinkPwr + totalSsdPwr + totalWifiPwr;
+    const availForChips = Math.max(15, totalInputCapW - fixedAuxPwr);
+    const plugRatio = Math.max(0.25, Math.min(1.0, availForChips / Math.max(1, aggPwr)));
+    const plugFreqScale = Math.pow(plugRatio, 0.58);
+    const plugThrotPct = Math.round((1 - plugFreqScale) * 100);
+
+    aggPwr = +(aggPwr * plugRatio).toFixed(1);
+    socketResults.forEach(sr => {
+      sr.totalPwr = +(sr.totalPwr * plugRatio).toFixed(1);
+      sr.isPowerLimited = true;
+      sr.throttlePct = Math.max(sr.throttlePct || 0, plugThrotPct);
+      sr.chipletStats.forEach(cst => {
+        cst.pwr = +(cst.pwr * plugRatio).toFixed(1);
+        cst.blocks.forEach(br => {
+          br.p = +(br.p * plugRatio).toFixed(1);
+          if (br.freq) br.freq = +(br.freq * plugFreqScale).toFixed(2);
+        });
+      });
+    });
+  }
+
 return {
 socketResults,
 chipletStats: activeRes.chipletStats,
@@ -1010,7 +1204,7 @@ avgMcmYield: activeRes.avgMcmYield,
 icLat: activeRes.icLat,
 icPwr: activeRes.icPwr,
 totalArea: +aggArea.toFixed(1),
-totalPwr,
+totalPwr: isPwrPlugLimited ? Math.min(totalPwr, totalInputCapW) : totalPwr,
 avgPkgTemp: globalAvgTemp,
 maxPkgTemp: globalMaxTemp,
 totalL3: aggL3,
@@ -1047,6 +1241,13 @@ aero,
 cpuL3,
 gpuCacheMB,
 hasGpuBlocks: aggALU > 0,
-pcieBreakdown
+pcieBreakdown,
+portDetails,
+totalInputCapW,
+hasPwrConnector,
+isPwrPlugLimited,
+noDisplayOutput,
+maxPortTemp,
+evaluateCoolingSystem,
   };
 }

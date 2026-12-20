@@ -78,6 +78,24 @@ const WIFI_FORMS = {
   m2_2230: { name: 'M.2 2230 Key-E (22×30 мм)', w: 4, h: 6 },
   bga_rf:  { name: 'BGA Распайка RF (10×10 мм)', w: 2, h: 2 }
 };
+const PORT_DEFS = {
+  // Разъёмы питания (pwrLimitW — сколько Вт безопасно пропускает разъём)
+  dc_180:   { name: 'БП Ноутбука DC-in (180 Вт)', kind: 'pwr', pwrW: 180, pcie: 0, w: 3, h: 2, tag: 'DC 180W', cls: 'b-l3' },
+  dc_240:   { name: 'БП Ноутбука DC-in (240 Вт)', kind: 'pwr', pwrW: 240, pcie: 0, w: 3, h: 2, tag: 'DC 240W', cls: 'b-l3' },
+  dc_330:   { name: 'БП Ноутбука DC-in (330 Вт)', kind: 'pwr', pwrW: 330, pcie: 0, w: 3, h: 2, tag: 'DC 330W', cls: 'b-l3' },
+  atx_24:   { name: 'Питание платы 24-pin ATX (150 Вт)', kind: 'pwr', pwrW: 150, pcie: 0, w: 2, h: 8, tag: 'ATX 24p', cls: 'b-l3' },
+  eps_8:    { name: 'Питание CPU 8-pin EPS (235 Вт)', kind: 'pwr', pwrW: 235, pcie: 0, w: 3, h: 2, tag: 'EPS 8p', cls: 'b-l3' },
+  pcie_8:   { name: 'Питание GPU 8-pin PCIe (150 Вт)', kind: 'pwr', pwrW: 150, pcie: 0, w: 3, h: 2, tag: 'PCIe 8p', cls: 'b-l3' },
+  hpwr_600: { name: 'Питание GPU 12V-2x6 (600 Вт)', kind: 'pwr', pwrW: 600, pcie: 0, w: 3, h: 2, tag: '12V-2x6', cls: 'b-l3' },
+
+  // Порты ввода-вывода I/O
+  usb4:     { name: 'Порт USB4 / Thunderbolt (40 Гбит/с)', kind: 'io', pwrW: 0, pcie: 4, w: 2, h: 2, tag: 'USB4 x4', cls: 'b-io' },
+  usb3:     { name: 'Порт USB 3.2 Type-A (10 Гбит/с)', kind: 'io', pwrW: 0, pcie: 1, w: 2, h: 2, tag: 'USB 3.2', cls: 'b-io' },
+  hdmi21:   { name: 'Видеовыход HDMI 2.1 (4K 144Hz)', kind: 'display', pwrW: 0, pcie: 0, w: 3, h: 2, tag: 'HDMI 2.1', cls: 'b-gpu' },
+  dp21:     { name: 'Видеовыход DisplayPort 2.1 (8K)', kind: 'display', pwrW: 0, pcie: 0, w: 3, h: 2, tag: 'DP 2.1', cls: 'b-gpu' },
+  lan_25:   { name: 'Сеть 2.5G Ethernet (RJ45)', kind: 'io', pwrW: 0, pcie: 1, w: 3, h: 3, tag: 'LAN 2.5G', cls: 'b-rt' },
+  lan_10:   { name: 'Сеть 10G Ethernet (RJ45)', kind: 'io', pwrW: 0, pcie: 2, w: 3, h: 3, tag: 'LAN 10G', cls: 'b-rt' }
+};
 
 const PIPE_CAP = { 6: 35, 8: 55, 10: 82 };
 const PIPE_CELL_W = { 6: 1.2, 8: 1.6, 10: 2.0 };
@@ -97,6 +115,12 @@ const state = {
   ssdGen: 5,
   wifiGen: 'wifi7',
   wifiForm: 'm2_2230',
+  portType: 'dc_240',
+  ports: [
+    { id: 'pt1', x: 2, y: 12, w: 3, h: 2, ptype: 'dc_240' },
+    { id: 'pt2', x: 2, y: 16, w: 2, h: 2, ptype: 'usb4' },
+    { id: 'pt3', x: 2, y: 20, w: 3, h: 2, ptype: 'hdmi21' }
+  ],
 
   // Габариты платы PCB (1 клетка = 5 мм)
   pcbW: 36,
@@ -104,6 +128,12 @@ const state = {
   pcbTool: 'ram', // 'ram' | 'vrm' | 'socket' | 'shape'
   pcbBrush: 2,
   pcbMask: null,
+  pcbPolygon: null, // [{ x, y, curve: 0..1 }] — вершины контура платы (1 клетка = 1 мм)
+  editMode: 'grid', // 'grid' | 'free' — режим размещения и правки геометрии
+  selectedVertIdx: -1,
+  polyMirrorX: false, // живая зеркальная симметрия контура платы по оси X
+  pcbHoles: [],      // [{ id, x, y, r }] — круглые вырезы внутри платы
+  mmPerCell: 5,      // 5 мм (стандарт) или 1 мм (точный CAD-масштаб)
   ramForm: 'lp_bga',
   pcbRot: false,
   sysRamType: 'lpddr5x',
@@ -251,6 +281,11 @@ const state = {
   coolMargin: 6,
   coolTool: 'plate', // 'plate' | 'pipe' | 'rad' | 'fan' | 'spreader' | 'duct'
   coolRot: false,
+  chassisZLimitMm: 14, // лимит высоты отсека СО в корпусе (мм)
+  plateZ: 2.5,         // толщина медной пятки (мм)
+  spreaderZ: 1.5,      // толщина пассивной пластины (мм)
+  radZ: 8,             // высота рёбер радиатора (мм)
+  fanZ: 8,             // толщина кулера/турбины (мм)
 
   plateW: 10, plateH: 10, plateTim: 'ptm7950',
   pipeDia: 8, activePipePts: [],
@@ -358,7 +393,19 @@ wrap.append(sel);
 parent.append(wrap);
 }
 /* === СОХРАНЕНИЕ И ЗАГРУЗКА JSON === */
-
+function showToast(msg) {
+  let toast = document.getElementById('appToastMsg');
+  if (!toast) {
+    toast = document.createElement('div');
+    toast.id = 'appToastMsg';
+    toast.style.cssText = 'position:fixed;right:20px;bottom:56px;background:rgba(15,23,42,0.96);color:#34d399;border:1px solid #10b981;padding:10px 16px;border-radius:8px;font-size:12px;font-weight:700;z-index:9999;box-shadow:0 8px 24px rgba(0,0,0,0.65);pointer-events:none;transition:opacity 0.25s ease;';
+    document.body.appendChild(toast);
+  }
+  toast.textContent = msg;
+  toast.style.opacity = '1';
+  clearTimeout(toast._hideTimer);
+  toast._hideTimer = setTimeout(() => { toast.style.opacity = '0'; }, 2800);
+}
 function exportProjectJson() {
   try {
     const cleanState = Object.assign({}, state);
@@ -373,6 +420,7 @@ function exportProjectJson() {
     a.style.display = 'none';
     document.body.appendChild(a);
     a.click();
+    showToast('✓ Проект сохранён в папку «Загрузки»');
 
     setTimeout(() => {
       document.body.removeChild(a);
@@ -385,10 +433,10 @@ function exportProjectJson() {
     alert('Не удалось сохранить файл: ' + err.message);
   }
 }
-
 function applyLoadedState(loaded) {
   if (!loaded || typeof loaded !== 'object') return;
   Object.assign(state, loaded);
+  state.chassisZLimitMm = loaded.chassisZLimitMm || 14;
   if (!state.coolDucts) state.coolDucts = Array.of();
   if (!state.coolSpreaders) state.coolSpreaders = Array.of();
   if (!state.coolPlates) state.coolPlates = Array.of();
@@ -399,8 +447,13 @@ function applyLoadedState(loaded) {
   if (!state.ssds) state.ssds = Array.of();
   if (!state.wifis) state.wifis = Array.of();
   state.activePipePts = Array.of();
+  if (!loaded.pcbPolygon) state.pcbPolygon = null;
+  state.selectedVertIdx = -1;
+  if (!state.pcbHoles) state.pcbHoles = [];
+  if (typeof ensurePcbMask === 'function') ensurePcbMask();
   if (typeof ensurePcbMask === 'function') ensurePcbMask();
   if (typeof render === 'function') render();
+  state.ports = Array.isArray(loaded.ports) ? loaded.ports : Array.of();
 }
 
 function importProjectJson(file) {
@@ -813,6 +866,7 @@ function fmtDelta(cur, base, unit) {
   const sign = diff > 0 ? '+' : '';
   return ' (' + sign + diff + unit + ')';
 }
+
 function toggleAbBaseline() {
   if (state.abBaseline) {
     state.abBaseline = null;
@@ -831,4 +885,159 @@ function toggleAbBaseline() {
     };
   }
   render();
+}
+
+/* === ВЕКТОРНЫЙ КОНТУР ПЛАТЫ (POLYGON + КРИВЫЕ БЕЗЬЕ) === */
+function ensurePcbPolygon() {
+  if (!state.pcbPolygon || state.pcbPolygon.length < 3) {
+    state.pcbPolygon = [
+      { x: 2, y: 2, curve: 0 },
+      { x: 38, y: 2, curve: 0 },
+      { x: 38, y: 30, curve: 0 },
+      { x: 2, y: 30, curve: 0 }
+    ];
+    syncPolygonToMask();
+  }
+}
+
+function samplePolygonPoints(poly) {
+  const n = poly.length;
+  if (n < 3) return poly;
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const prev = poly[(i - 1 + n) % n];
+    const curr = poly[i];
+    const next = poly[(i + 1) % n];
+    const c = Math.max(0, Math.min(1, curr.curve || 0));
+
+    if (c <= 0.02) {
+      out.push({ x: curr.x, y: curr.y });
+    } else {
+      const k = c * 0.45;
+      const p1 = { x: curr.x + (prev.x - curr.x) * k, y: curr.y + (prev.y - curr.y) * k };
+      const p2 = { x: curr.x + (next.x - curr.x) * k, y: curr.y + (next.y - curr.y) * k };
+      const steps = 8;
+      for (let s = 0; s <= steps; s++) {
+        const t = s / steps;
+        const mt = 1 - t;
+        out.push({
+          x: mt * mt * p1.x + 2 * mt * t * curr.x + t * t * p2.x,
+          y: mt * mt * p1.y + 2 * mt * t * curr.y + t * t * p2.y
+        });
+      }
+    }
+  }
+  return out;
+}
+
+function pointInPoly(px, py, pts) {
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const xi = pts[i].x, yi = pts[i].y;
+    const xj = pts[j].x, yj = pts[j].y;
+    const intersect = ((yi > py) !== (yj > py)) && (px < (xj - xi) * (py - yi) / ((yj - yi) || 1e-9) + xi);
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+function syncPolygonToMask() {
+  ensurePcbPolygon();
+  const smoothPts = samplePolygonPoints(state.pcbPolygon);
+  ensurePcbMask();
+  const holes = state.pcbHoles || [];
+  for (let y = 0; y < state.pcbH; y++) {
+    for (let x = 0; x < state.pcbW; x++) {
+      const cx = x + 0.5, cy = y + 0.5;
+      let solid = pointInPoly(cx, cy, smoothPts) ? 1 : 0;
+      if (solid && holes.some(h => Math.hypot(cx - h.x, cy - h.y) <= h.r)) solid = 0;
+      state.pcbMask[y][x] = solid;
+    }
+  }
+}
+function distToSegment(px, py, x1, y1, x2, y2) {
+  const l2 = (x2 - x1) * (x2 - x1) + (y2 - y1) * (y2 - y1);
+  if (l2 === 0) return Math.hypot(px - x1, py - y1);
+  const t = Math.max(0, Math.min(1, ((px - x1) * (x2 - x1) + (py - y1) * (y2 - y1)) / l2));
+  return Math.hypot(px - (x1 + t * (x2 - x1)), py - (y1 + t * (y2 - y1)));
+}
+/* === ЗЕРКАЛЬНАЯ СИММЕТРИЯ КОНТУРА ПЛАТЫ (MIRROR X) === */
+
+function getPolyCenterX() {
+  ensurePcbPolygon();
+  let minX = Infinity, maxX = -Infinity;
+  state.pcbPolygon.forEach(p => { if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x; });
+  return Math.round(((minX + maxX) / 2) * 2) / 2;
+}
+
+// Находит парную вершину по горизонтали относительно центра платы
+function findMirrorVertIdx(idx, cx) {
+  const pt = state.pcbPolygon[idx];
+  if (!pt) return -1;
+  const targetX = cx * 2 - pt.x;
+  let best = -1, bestDist = 2.5;
+  state.pcbPolygon.forEach((other, i) => {
+    if (i === idx) return;
+    const d = Math.hypot(other.x - targetX, other.y - pt.y);
+    if (d < bestDist) { bestDist = d; best = i; }
+  });
+  return best;
+}
+
+// Отражает одну половину платы на другую (side: 'leftToRight' или 'rightToLeft')
+function mirrorPolygonHalf(side) {
+  ensurePcbPolygon();
+  const cx = getPolyCenterX();
+  const kept = state.pcbPolygon.filter(p => side === 'leftToRight' ? p.x <= cx : p.x >= cx);
+  if (kept.length < 2) return;
+
+  // Сортируем по углу вокруг центра, чтобы контур не перекручивался
+  const cy = kept.reduce((s, p) => s + p.y, 0) / kept.length;
+  kept.sort((a, b) => Math.atan2(a.y - cy, a.x - cx) - Math.atan2(b.y - cy, b.x - cx));
+
+  const mirrored = kept
+    .filter(p => Math.abs(p.x - cx) > 0.25)
+    .reverse()
+    .map(p => ({ x: Math.max(0, Math.min(state.pcbW, cx * 2 - p.x)), y: p.y, curve: p.curve || 0 }));
+
+  state.pcbPolygon = kept.concat(mirrored);
+  state.selectedVertIdx = -1;
+  syncPolygonToMask();
+}
+/* === РАСЧЁТ ГАБАРИТОВ САМОДЕЛЬНОЙ ПЛАТЫ (BOUNDING BOX) === */
+
+function getPolyBounds() {
+  ensurePcbPolygon();
+  const pts = samplePolygonPoints(state.pcbPolygon);
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  pts.forEach(p => {
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.y > maxY) maxY = p.y;
+  });
+  const wCells = Math.max(1, +(maxX - minX).toFixed(1));
+  const hCells = Math.max(1, +(maxY - minY).toFixed(1));
+  return {
+    minX, maxX, minY, maxY,
+    wCells, hCells,
+    wMm: Math.round(wCells * 5),
+    hMm: Math.round(hCells * 5)
+  };
+}
+/* === ГРАНИЦЫ РАБОЧЕЙ ЗОНЫ СО ВОКРУГ САМОДЕЛЬНОЙ ПЛАТЫ === */
+
+function getCoolZoneBounds() {
+  const pb = getPolyBounds();
+  const m = state.coolMargin || 6;
+  const ox = Math.max(0, Math.floor(pb.minX));
+  const oy = Math.max(0, Math.floor(pb.minY));
+  const bw = Math.max(10, Math.ceil(pb.maxX - ox));
+  const bh = Math.max(10, Math.ceil(pb.maxY - oy));
+  return {
+    ox, oy,
+    gridW: bw + m * 2,
+    gridH: bh + m * 2,
+    m
+  };
 }
