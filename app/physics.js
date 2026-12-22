@@ -331,10 +331,18 @@ function evaluateCoolingSystem(aero) {
 
 /* 3. Главная функция симуляции всей системы */
 function simulate() {
+  const _physT0 = performance.now();
   const cz = getCoolZoneBounds();
   const m = cz.m;
   const workload = state.workload || 'gaming';
   const isIdle = workload === 'idle';
+  const pMode = state.powerMode || 'mains';
+  const batConn = (state.batConnectors || [])[0] || null;
+  const batDef = batConn ? (getProp(BATTERY_DEFS, batConn.batKey) || BATTERY_DEFS.bat_99) : null;
+  const hasBattery = Boolean(batDef) && (state.batChargePct || 0) > 0;
+
+  // Множитель лимитов мощности: Сеть = 100%, Гибрид = 85%, Батарея = 65% (или упор в макс. ток АКБ)
+  const powerMult = pMode === 'mains' ? 1.0 : pMode === 'hybrid' ? 0.85 : 0.65;
   const plates = state.coolPlates || [];
   const spreaders = state.coolSpreaders || [];
   const pipes = state.coolPipes || [];
@@ -456,8 +464,9 @@ if (isEmpty) cRawPwr = 0;
 let isChipLimited = false;
 let chipThrottlePct = 0;
 let rawBeforeLimit = +cRawPwr.toFixed(1);
-if (!isEmpty && c.plEnabled && cRawPwr > (c.powerLimit || 65)) {
-const ratio = Math.max(0.2, c.powerLimit / cRawPwr);
+const effChipLim = Math.max(5, Math.round((c.powerLimit || 65) * powerMult));
+if (!isEmpty && c.plEnabled && cRawPwr > effChipLim) {
+const ratio = Math.max(0.2, effChipLim / cRawPwr);
 const fScale = Math.pow(ratio, 0.58);
 isChipLimited = true;
 chipThrottlePct = Math.round((1 - fScale) * 100);
@@ -487,8 +496,9 @@ sockRawPwr += ic.pwr;
 let isSockLimited = false;
 let sockThrottlePct = 0;
 let rawSockBefore = +sockRawPwr.toFixed(1);
-if (s.sockLimitEnabled && sockRawPwr > (s.sockPowerLimit || 125) && sockRawPwr > 1) {
-const ratio = Math.max(0.2, s.sockPowerLimit / sockRawPwr);
+const effSockLim = Math.max(10, Math.round((s.sockPowerLimit || 125) * powerMult));
+if (s.sockLimitEnabled && sockRawPwr > effSockLim && sockRawPwr > 1) {
+const ratio = Math.max(0.2, effSockLim / sockRawPwr);
 const fScale = Math.pow(ratio, 0.58);
 isSockLimited = true;
 sockThrottlePct = Math.round((1 - fScale) * 100);
@@ -560,7 +570,7 @@ if (d < 2.6) tsvCool += 6.2 / Math.max(0.75, d);
 });
 const pDens = (br.p || 0) / bArea;
 const isCpuCore = b.type === 'pcore' || b.type === 'ecore';
-const densMult = isCpuCore ? 15.0 : 2.9;
+const densMult = isCpuCore ? 16.8 : 2.15;
 let t = (isIdle ? 35 : 38 + overloadShift) + pDens * densMult - tsvCool;
 if (b.type === 'l3' && b.vcache) t += 6.5;
 if (plateCov >= 0.5) {
@@ -685,35 +695,81 @@ const cpuSockets = state.sockets.filter(s => s.role === 'cpu');
 const gpuSockets = state.sockets.filter(s => s.role === 'gpu');
 let cpuMemGB = 0, gpuMemGB = 0, cpuBus = 0, gpuBus = 0;
 let sumMm = 0, sumLat = 0, traceDetails = [];
+
+const dimSlots = state.dimSlots || Array.of();
+let dimSlotDetails = Array.of();
+dimSlots.forEach(sl => {
+  const sb = getDimSlotBox(sl);
+  let bestSock = cpuSockets.length ? cpuSockets[0] : state.sockets[0], bestDist = 9999;
+  (cpuSockets.length ? cpuSockets : state.sockets).forEach(s => {
+    const dx = Math.max(0, Math.max(s.x - (sb.x + sb.w), sb.x - (s.x + s.subW)));
+    const dy = Math.max(0, Math.max(s.y - (sb.y + sb.h), sb.y - (s.y + s.subH)));
+    const d = Math.hypot(dx, dy);
+    if (d < bestDist) { bestDist = d; bestSock = s; }
+  });
+  dimSlotDetails.push({
+    id: sl.id, x: sb.x, y: sb.y, w: sb.w, h: sb.h,
+    form: sl.form || 'sodimm', rot: sl.rot || 0, channel: sl.channel || 'A', sock: bestSock
+  });
+});
+
+let hasChA = false, hasChB = false;
+
 (state.ramChips || []).forEach(rc => {
-const fDef = getProp(RAM_FORMS, rc.form) || RAM_FORMS.lp_bga;
-const mw = rc.w || fDef.w;
-const mh = rc.h || fDef.h;
-const memKey = rc.memKey || (fDef.gpu ? state.vramType : state.sysRamType);
-const mDef = getProp(MEM_TYPES, memKey) || (fDef.gpu ? vramDef : sysDef);
-const pool = fDef.gpu ? (gpuSockets.length ? gpuSockets : state.sockets) : (cpuSockets.length ? cpuSockets : state.sockets);
-let bestSock = pool, bestDist = 9999;
-pool.forEach(s => {
-const dx = Math.max(0, Math.max(s.x - (rc.x + mw), rc.x - (s.x + s.subW)));
-const dy = Math.max(0, Math.max(s.y - (rc.y + mh), rc.y - (s.y + s.subH)));
-const d = Math.hypot(dx, dy);
-if (d < bestDist) { bestDist = d; bestSock = s; }
+  const fDef = getProp(RAM_FORMS, rc.form) || RAM_FORMS.lp_bga;
+  const isModular = rc.form === 'sodimm' || rc.form === 'dimm';
+  const slot = isModular ? dimSlots.find(sl => sl.id === rc.slotId) : null;
+
+  if (isModular && !slot) {
+    traceDetails.push({
+      id: rc.id, x: rc.x, y: rc.y, w: rc.w || fDef.w, h: rc.h || fDef.h,
+      mm: 0, lat: 0, rTemp: 36, capGB: rc.capGB || fDef.defGB,
+      isGpu: false, memLabel: (rc.memKey || 'DDR5').toUpperCase(), sock: null, noSlot: true
+    });
+    return;
+  }
+
+  const sb = slot ? getDimSlotBox(slot) : { x: rc.x, y: rc.y, w: rc.w || fDef.w, h: rc.h || fDef.h };
+  const mw = sb.w, mh = sb.h;
+  const memKey = rc.memKey || (fDef.gpu ? state.vramType : state.sysRamType);
+  const mDef = getProp(MEM_TYPES, memKey) || (fDef.gpu ? vramDef : sysDef);
+  const pool = fDef.gpu ? (gpuSockets.length ? gpuSockets : state.sockets) : (cpuSockets.length ? cpuSockets : state.sockets);
+  let bestSock = pool[0], bestDist = 9999;
+  pool.forEach(s => {
+    const dx = Math.max(0, Math.max(s.x - (sb.x + mw), sb.x - (s.x + s.subW)));
+    const dy = Math.max(0, Math.max(s.y - (sb.y + mh), sb.y - (s.y + s.subH)));
+    const d = Math.hypot(dx, dy);
+    if (d < bestDist) { bestDist = d; bestSock = s; }
+  });
+  const mm = Math.max(4, Math.round(bestDist * 5));
+  const lat = +(mDef.lat + fDef.latMod + mm * 0.022).toFixed(1);
+  sumMm += mm;
+  sumLat += lat;
+  if (fDef.gpu) {
+    gpuMemGB += (rc.capGB || fDef.defGB);
+    gpuBus += fDef.bus;
+  } else {
+    cpuMemGB += (rc.capGB || fDef.defGB);
+    cpuBus += fDef.bus;
+    if (slot) {
+      if ((slot.channel || 'A') === 'A') hasChA = true;
+      else hasChB = true;
+    } else {
+      hasChA = true; hasChB = true;
+    }
+  }
+  traceDetails.push({
+    id: rc.id, x: sb.x, y: sb.y, w: mw, h: mh,
+    mm, lat, rTemp: 40,
+    capGB: rc.capGB || fDef.defGB,
+    isGpu: fDef.gpu,
+    memLabel: memKey.toUpperCase().replace('LPDDR5X', 'LP5X').replace('HBM3E', 'HBM3'),
+    sock: bestSock, noSlot: false, slotId: slot ? slot.id : null
+  });
 });
-const mm = Math.max(4, Math.round(bestDist * 5));
-const lat = +(mDef.lat + fDef.latMod + mm * 0.022).toFixed(1);
-sumMm += mm;
-sumLat += lat;
-if (fDef.gpu) { gpuMemGB += (rc.capGB || fDef.defGB); gpuBus += fDef.bus; }
-else { cpuMemGB += (rc.capGB || fDef.defGB); cpuBus += fDef.bus; }
-traceDetails.push({
-id: rc.id, x: rc.x, y: rc.y, w: mw, h: mh,
-mm, lat, rTemp: 40,
-capGB: rc.capGB || fDef.defGB,
-isGpu: fDef.gpu,
-memLabel: memKey.toUpperCase().replace('LPDDR5X', 'LP5X').replace('HBM3E', 'HBM3'),
-sock: bestSock
-});
-});
+
+const isSingleChannel = cpuMemGB > 0 && !(hasChA && hasChB);
+if (isSingleChannel) cpuBus = Math.round(cpuBus / 2);
   // --- РАСЧЕТ VRM (DrMOS / MOSFET / Mem VRM) И СВЯЗАННОГО ТЕПЛООБМЕНА МЕТАЛЛОВ ---
   const vrms = state.vrmBlocks || Array.of();
   let vrmDetails = Array.of();
@@ -820,25 +876,57 @@ sock: bestSock
   });
 
   // 4. Расчет накопителей SSD (емкость 512ГБ-4ТБ, скорость PCIe 4.0/5.0, нагрев и расход линий PCIe)
-  const ssds = state.ssds || Array.of();
+    const ssds = state.ssds || Array.of();
   let ssdDetails = Array.of();
   let totalSsdGB = 0;
   let totalSsdPwr = 0;
   let maxSsdTemp = 36;
   let usedPcieLanes = state.sockets.length > 1 ? 16 : 0;
+  const m2Slots = state.m2Slots || Array.of();
+  let m2SlotDetails = Array.of();
+
+  m2Slots.forEach(sl => {
+    const sb = getM2SlotBox(sl);
+    let bestSock = state.sockets.at(0), bestDist = 9999;
+    state.sockets.forEach(s => {
+      const dx = Math.max(0, Math.max(s.x - (sb.x + sb.w), sb.x - (s.x + s.subW)));
+      const dy = Math.max(0, Math.max(s.y - (sb.y + sb.h), sb.y - (s.y + s.subH)));
+      const d = Math.hypot(dx, dy);
+      if (d < bestDist) { bestDist = d; bestSock = s; }
+    });
+    m2SlotDetails.push({
+      id: sl.id, x: sb.x, y: sb.y, w: sb.w, h: sb.h,
+      form: sl.form || 'm2_2280', rot: sl.rot || 0, lanes: sl.lanes || 4, sock: bestSock
+    });
+  });
 
   ssds.forEach(sd => {
-    const sw = sd.w || 2, sh = sd.h || 6;
+    const slot = sd.slotId ? m2Slots.find(sl => sl.id === sd.slotId) : null;
+    const rect = slot ? getM2SsdRect(slot, sd.form) : { x: sd.x, y: sd.y, w: sd.w || 4, h: sd.h || 16 };
+    const sw = rect.w, sh = rect.h;
     const capGB = sd.capGB || 1024;
     const gen = sd.gen || 5;
+
+    if (!slot) {
+      ssdDetails.push({
+        id: sd.id, x: rect.x, y: rect.y, w: sw, h: sh,
+        capGB, gen, pwr: 0, temp: 36, speedMBs: 0, lanes: 0,
+        isThrottled: false, noSlot: true
+      });
+      return;
+    }
+
     totalSsdGB += capGB;
+    const slotLanes = slot.lanes || 4;
     const availLanes = Math.max(0, totalPcieLanes - usedPcieLanes);
-    const activeLanes = Math.min(4, availLanes);
-    usedPcieLanes += 4;
+    const activeLanes = Math.min(slotLanes, availLanes);
+    usedPcieLanes += slotLanes;
+
     const baseSpeedMBs = gen === 5 ? 14200 : 7400;
     const laneMult = totalPcieLanes > 0 ? Math.max(0.25, activeLanes / 4) : 0.5;
     const capBonus = capGB >= 2048 ? 1.04 : 1.0;
-    const sx = (sd.x - cz.ox) + m, sy = (sd.y - cz.oy) + m;
+
+    const sx = (rect.x - cz.ox) + m, sy = (rect.y - cz.oy) + m;
     const sdPwr = isIdle ? 1.2 : +((gen === 5 ? 6.8 : 4.2) * (capGB >= 2048 ? 1.25 : 1.0)).toFixed(1);
     totalSsdPwr += sdPwr;
 
@@ -862,14 +950,14 @@ sock: bestSock
     const realSpeedMBs = Math.round(baseSpeedMBs * laneMult * capBonus * throtMult);
 
     ssdDetails.push({
-      id: sd.id, x: sd.x, y: sd.y, w: sw, h: sh,
+      id: sd.id, x: rect.x, y: rect.y, w: sw, h: sh,
       capGB, gen, pwr: sdPwr, temp: sdTemp,
       speedMBs: realSpeedMBs,
       lanes: activeLanes,
-      isThrottled: sdTemp > 82
+      isThrottled: sdTemp > 82,
+      noSlot: false
     });
   });
-
   // 5. Расчет модулей Wi-Fi / Bluetooth
   const wifis = state.wifis || Array.of();
   let wifiDetails = Array.of();
@@ -906,7 +994,7 @@ sock: bestSock
     });
   });
 
-const totalPwr = +(aggPwr + totalVrmLossW + rawRamPwr + pcieLinkPwr + totalSsdPwr + totalWifiPwr).toFixed(1);
+let totalPwr = +(aggPwr + totalVrmLossW + rawRamPwr + pcieLinkPwr + totalSsdPwr + totalWifiPwr).toFixed(1);
 // Температуры медных пяток для взаимного теплообмена с пластинами и трубками
 const getPlateTemp = (pl) => {
 let maxT = 36;
@@ -938,8 +1026,8 @@ let maxRamTemp = 36;
 traceDetails.forEach(td => {
 const rx = (td.x - cz.ox) + m, ry = (td.y - cz.oy) + m;
     let baseT = isIdle
-      ? 40
-      : (td.isGpu ? (76 + Math.min(22, totalPwr * 0.18)) : (48 + Math.min(14, totalPwr * 0.11))) + (hasMemVrm ? 0 : 7);
+      ? 38
+      : (td.isGpu ? (68 + Math.min(16, totalPwr * 0.08)) : (44 + Math.min(10, totalPwr * 0.05))) + (hasMemVrm ? 0 : 4);
 let covered = false;
 spreaders.forEach(sp => {
 const ix = Math.max(0, Math.min(rx + td.w, sp.x + sp.w) - Math.max(rx, sp.x));
@@ -972,7 +1060,7 @@ vrmDetails.forEach(vd => {
 const vx = (vd.x - cz.ox) + m, vy = (vd.y - cz.oy) + m;
     const ampNow = vd.wPhase / 1.1;
     const overCurrent = ampNow > (vd.maxA || 90) ? (ampNow - vd.maxA) * 0.45 : 0;
-    let vBase = isIdle ? 38 : (48 + vd.wPhase * 1.05 * (vd.heatMult || 1.0) + overCurrent);
+    let vBase = isIdle ? 37 : (40 + vd.wPhase * 0.65 * (vd.heatMult || 1.0) + overCurrent);
 spreaders.forEach(sp => {
 const ix = Math.max(0, Math.min(vx + 2, sp.x + sp.w) - Math.max(vx, sp.x));
 const iy = Math.max(0, Math.min(vy + 2, sp.y + sp.h) - Math.max(vy, sp.y));
@@ -1030,22 +1118,23 @@ else if (plT > vBase) vBase += Math.round((plT - vBase) * 0.28 * coup);
       }
     }
 
-    // Передаём выровненную температуру пластин обратно на накрытые VRAM, VRM и SSD
-    spreaders.forEach((sp, idx) => {
-      const eqT = Math.round(spTemps[idx]);
-      traceDetails.forEach(td => {
-      const rx = (td.x - cz.ox) + m, ry = (td.y - cz.oy) + m;
-        if (Math.min(rx + td.w, sp.x + sp.w) > Math.max(rx, sp.x) && Math.min(ry + td.h, sp.y + sp.h) > Math.max(ry, sp.y)) {
-          td.rTemp = Math.round(td.rTemp * 0.45 + eqT * 0.55);
-        }
-      });
-      vrmDetails.forEach(vd => {
-      const vx = (vd.x - cz.ox) + m, vy = (vd.y - cz.oy) + m;
-        if (Math.min(vx + 2, sp.x + sp.w) > Math.max(vx, sp.x) && Math.min(vy + 2, sp.y + sp.h) > Math.max(vy, sp.y)) {
-          vd.temp = Math.round(vd.temp * 0.45 + eqT * 0.55);
-        }
-      });
-    });
+// Передаём выровненную температуру пластин обратно на накрытые VRAM, VRM и SSD
+spreaders.forEach((sp, idx) => {
+  const eqT = Math.min(84, Math.round(spTemps[idx]));
+  traceDetails.forEach(td => {
+    const rx = (td.x - cz.ox) + m, ry = (td.y - cz.oy) + m;
+    if (Math.min(rx + td.w, sp.x + sp.w) > Math.max(rx, sp.x) && Math.min(ry + td.h, sp.y + sp.h) > Math.max(ry, sp.y)) {
+      td.rTemp = Math.round(td.rTemp * 0.78 + eqT * 0.22);
+    }
+  });
+  vrmDetails.forEach(vd => {
+    const vx = (vd.x - cz.ox) + m, vy = (vd.y - cz.oy) + m;
+    if (Math.min(vx + 2, sp.x + sp.w) > Math.max(vx, sp.x) && Math.min(vy + 2, sp.y + sp.h) > Math.max(vy, sp.y)) {
+      vd.temp = Math.round(vd.temp * 0.78 + eqT * 0.22);
+    }
+  });
+});
+
 
     maxRamTemp = traceDetails.reduce((acc, td) => Math.max(acc, td.rTemp), 36);
     maxVrmTemp = vrmDetails.reduce((acc, vd) => Math.max(acc, vd.temp), 36);
@@ -1173,6 +1262,33 @@ const avgTraceMm = traceDetails.length ? Math.round(sumMm / traceDetails.length)
   usedPcieLanes += portPcieLanes;
   const isPwrPlugLimited = hasPwrConnector && totalPwr > totalInputCapW;
   const noDisplayOutput = hasDisplayPort && aggALU <= 0;
+const batMaxW = batDef ? batDef.maxW : 0;
+const isBatLimited = pMode === 'battery' && (!hasBattery || totalPwr > batMaxW);
+const runtimeH = (batDef && totalPwr > 0)
+  ? +((batDef.wh * ((state.batChargePct || 100) / 100)) / totalPwr).toFixed(1)
+  : 0;
+
+if (isBatLimited) {
+  const targetCap = hasBattery ? Math.max(10, batMaxW) : 5;
+  const fixedAux = totalVrmLossW + rawRamPwr + pcieLinkPwr + totalSsdPwr + totalWifiPwr;
+  const availChips = Math.max(5, targetCap - fixedAux);
+  const bRatio = Math.max(0.15, Math.min(1.0, availChips / Math.max(1, aggPwr)));
+  const bFreq = Math.pow(bRatio, 0.58);
+  const bThrot = Math.round((1 - bFreq) * 100);
+  aggPwr = +(aggPwr * bRatio).toFixed(1);
+  socketResults.forEach(sr => {
+    sr.totalPwr = +(sr.totalPwr * bRatio).toFixed(1);
+    sr.isPowerLimited = true;
+    sr.throttlePct = Math.max(sr.throttlePct || 0, bThrot);
+    sr.chipletStats.forEach(cst => {
+      cst.pwr = +(cst.pwr * bRatio).toFixed(1);
+      cst.blocks.forEach(br => {
+        br.p = +(br.p * bRatio).toFixed(1);
+        if (br.freq) br.freq = +(br.freq * bFreq).toFixed(2);
+      });
+    });
+  });
+}
 
   if (isPwrPlugLimited && totalInputCapW > 0) {
     const fixedAuxPwr = totalVrmLossW + rawRamPwr + pcieLinkPwr + totalSsdPwr + totalWifiPwr;
@@ -1195,6 +1311,29 @@ const avgTraceMm = traceDetails.length ? Math.round(sumMm / traceDetails.length)
       });
     });
   }
+  window._lastPhysMs = +(performance.now() - _physT0).toFixed(2);
+  window._physTickCount = (window._physTickCount || 0) + 1;
+
+if (pMode !== 'mains' && !isBatLimited) {
+  const modeCapScale = powerMult;
+  const modeFreqScale = Math.pow(modeCapScale, 0.58);
+  const modeThrot = Math.round((1 - modeFreqScale) * 100);
+  aggPwr = +(aggPwr * modeCapScale).toFixed(1);
+  socketResults.forEach(sr => {
+    sr.totalPwr = +(sr.totalPwr * modeCapScale).toFixed(1);
+    sr.isPowerLimited = true;
+    sr.throttlePct = Math.max(sr.throttlePct || 0, modeThrot);
+    sr.chipletStats.forEach(cst => {
+      cst.pwr = +(cst.pwr * modeCapScale).toFixed(1);
+      cst.blocks.forEach(br => {
+        br.p = +(br.p * modeCapScale).toFixed(1);
+        if (br.freq) br.freq = +(br.freq * modeFreqScale).toFixed(2);
+      });
+    });
+  });
+}
+
+totalPwr = +(aggPwr + totalVrmLossW + rawRamPwr + pcieLinkPwr + totalSsdPwr + totalWifiPwr).toFixed(1);
 
 return {
 socketResults,
@@ -1204,7 +1343,7 @@ avgMcmYield: activeRes.avgMcmYield,
 icLat: activeRes.icLat,
 icPwr: activeRes.icPwr,
 totalArea: +aggArea.toFixed(1),
-totalPwr: isPwrPlugLimited ? Math.min(totalPwr, totalInputCapW) : totalPwr,
+totalPwr: isBatLimited ? (hasBattery ? Math.min(totalPwr, batMaxW) : 5) : (isPwrPlugLimited ? Math.min(totalPwr, totalInputCapW) : totalPwr),
 avgPkgTemp: globalAvgTemp,
 maxPkgTemp: globalMaxTemp,
 totalL3: aggL3,
@@ -1248,6 +1387,10 @@ hasPwrConnector,
 isPwrPlugLimited,
 noDisplayOutput,
 maxPortTemp,
+m2SlotDetails,
 evaluateCoolingSystem,
+dimSlotDetails,
+isSingleChannel,
+powerMode: pMode, batDef, hasBattery, isBatLimited, runtimeH,
   };
 }

@@ -17,6 +17,15 @@
   }
 
   document.getElementById('btnBoost').onclick = () => { state.boostEnabled = !state.boostEnabled; render(); };
+  const btnPwr = document.getElementById('btnPowerMode');
+if (btnPwr) {
+  btnPwr.onclick = () => {
+    const modes = ['mains', 'hybrid', 'battery'];
+    const cur = state.powerMode || 'mains';
+    state.powerMode = modes[(modes.indexOf(cur) + 1) % modes.length];
+    render();
+  };
+}
   document.getElementById('btnHeatmap').onclick = () => { state.heatmapMode = !state.heatmapMode; render(); };
 
   // Управление зумом
@@ -155,9 +164,13 @@
   }
 
   const bModeSel = document.getElementById('benchModeSel');
-    bModeSel.onchange = () => { syncBenchControls(); resetBenchPreview(); }
-  if (bModeSel) bModeSel.onchange = syncBenchControls;
-  syncBenchControls();
+  if (bModeSel) {
+  bModeSel.onchange = () => {
+    syncBenchControls();
+    resetBenchPreview();
+  };
+}
+
 
   const resetBenchPreview = () => {
     stopBench();
@@ -531,9 +544,281 @@ addRep('Пик VRAM / VRM:', peakVramT + '° / ' + peakVrmT + '°C', (peakVramT 
 }
 const tipLine = el('div', '', '💡 Наведите курсор мыши на график выше, чтобы посмотреть точную телеметрию по секундам.');
 tipLine.style.cssText = 'font-size:11px;color:#94a3b8;margin-top:2px;';
-reportBox.append(gridRep, tipLine);
+const mdBtn = el('button', '', '📋 Скопировать отчёт в Markdown');
+mdBtn.style.marginTop = '4px';
+mdBtn.onclick = () => {
+  const mdText = '### Отчёт ChipForge Lab v2.2\n' +
+    '- **Результат:** ' + banner.textContent.replace('✓ ', '') + '\n' +
+    '- **Пик темп.:** CPU ' + peakCpuT + '°C | GPU ' + (temps.hasGpu ? (peakGpuT + '°C') : 'N/A') + ' | VRAM ' + peakVramT + '°C | VRM ' + peakVrmT + '°C\n' +
+    '- **Шум СО:** пик ' + peakNoiseDb + ' дБА (средн. ' + avgNoiseDb + ' дБА)';
+  if (navigator.clipboard) navigator.clipboard.writeText(mdText);
+  mdBtn.textContent = '✓ Скопировано в буфер обмена!';
+  setTimeout(() => { mdBtn.textContent = '📋 Скопировать отчёт в Markdown'; }, 2000);
+};
+reportBox.append(gridRep, tipLine, mdBtn);
 }
 }, 200);
 }
 render();
 })();
+  /* === ОВЕРЛЕЙ ПРОИЗВОДИТЕЛЬНОСТИ ДВИЖКА (F2 + ШЕСТЕРЁНКА ЛИМИТА FPS) === */
+  (function initPerfOverlay() {
+    state.fpsCap = state.fpsCap || 0; // 0 = Без лимита, 30, 60, 120
+    let overlayVisible = false;
+    let settingsOpen = false;
+
+    const hud = document.createElement('div');
+    hud.id = 'perfHudOverlay';
+    hud.style.cssText = 'display:none;position:fixed;top:54px;right:16px;width:270px;background:rgba(9,13,22,0.94);border:1px solid #334155;border-radius:8px;padding:10px;z-index:9998;color:#e2e8f0;font-family:monospace;font-size:11px;box-shadow:0 10px 28px rgba(0,0,0,0.75);backdrop-filter:blur(6px);';
+
+    const hdr = document.createElement('div');
+    hdr.style.cssText = 'display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;border-bottom:1px solid #1e293b;padding-bottom:5px;';
+    const title = document.createElement('b');
+    title.textContent = '📊 Engine Monitor (F2)';
+    title.style.color = '#38bdf8';
+
+    const gearBtn = document.createElement('button');
+    gearBtn.textContent = '⚙';
+    gearBtn.title = 'Настройки лимита кадров';
+    gearBtn.style.cssText = 'background:#1e293b;border:1px solid #475569;color:#f8fafc;border-radius:4px;padding:1px 6px;cursor:pointer;font-size:12px;';
+
+    hdr.append(title, gearBtn);
+
+    const cfgPanel = document.createElement('div');
+    cfgPanel.style.cssText = 'display:none;background:#0f172a;border:1px solid #1e293b;border-radius:5px;padding:6px;margin-bottom:6px;';
+    const cfgLbl = document.createElement('div');
+    cfgLbl.textContent = 'Ограничение частоты кадров (FPS):';
+    cfgLbl.style.cssText = 'font-size:10px;color:#94a3b8;margin-bottom:4px;';
+    const btnRow = document.createElement('div');
+    btnRow.style.cssText = 'display:flex;gap:4px;';
+
+    const capButtons = [];
+    [
+      { v: 30, t: '30' },
+      { v: 60, t: '60' },
+      { v: 120, t: '120' },
+      { v: 0, t: '∞ Без лим.' }
+    ].forEach(opt => {
+      const b = document.createElement('button');
+      b.textContent = opt.t;
+      b.style.cssText = 'flex:1;font-size:10px;padding:3px 0;border-radius:4px;border:1px solid #334155;background:#1e293b;color:#cbd5e1;cursor:pointer;';
+      b.onclick = () => {
+        state.fpsCap = opt.v;
+        updateCapButtons();
+      };
+      capButtons.push({ v: opt.v, el: b });
+      btnRow.append(b);
+    });
+
+    const updateCapButtons = () => {
+      capButtons.forEach(item => {
+        const active = (state.fpsCap || 0) === item.v;
+        item.el.style.background = active ? '#0284c7' : '#1e293b';
+        item.el.style.color = active ? '#fff' : '#cbd5e1';
+        item.el.style.borderColor = active ? '#38bdf8' : '#334155';
+      });
+    };
+    updateCapButtons();
+    cfgPanel.append(cfgLbl, btnRow);
+
+    gearBtn.onclick = () => {
+      settingsOpen = !settingsOpen;
+      cfgPanel.style.display = settingsOpen ? 'block' : 'none';
+    };
+
+    const statsGrid = document.createElement('div');
+    statsGrid.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:4px 8px;margin-bottom:6px;line-height:1.35;';
+    const sFps = document.createElement('div');
+    const sPhys = document.createElement('div');
+    const sCpu = document.createElement('div');
+    const sMem = document.createElement('div');
+    statsGrid.append(sFps, sPhys, sCpu, sMem);
+
+    const gCanvas = document.createElement('canvas');
+    gCanvas.width = 250;
+    gCanvas.height = 54;
+    gCanvas.style.cssText = 'width:100%;height:54px;background:#05080f;border:1px solid #1e293b;border-radius:4px;display:block;';
+
+    hud.append(hdr, cfgPanel, statsGrid, gCanvas);
+    document.body.appendChild(hud);
+
+    window.addEventListener('keydown', e => {
+      if (e.key === 'F2') {
+        e.preventDefault();
+        overlayVisible = !overlayVisible;
+        hud.style.display = overlayVisible ? 'block' : 'none';
+      }
+    });
+
+    const fpsHist = [];
+    const physHist = [];
+    let rafFrames = 0;
+    let lastSecTs = performance.now();
+
+    const countRaf = (now) => {
+      rafFrames++;
+      if (now - lastSecTs >= 500) {
+        const dt = (now - lastSecTs) / 1000;
+        const cap = state.fpsCap || 0;
+        const rawFps = Math.round(rafFrames / dt);
+        const shownFps = cap > 0 ? Math.min(cap, rawFps) : rawFps;
+
+        const didRender = (window._renderFrameCount || 0) > 0;
+        const rMs = didRender ? (window._lastRenderMs || 0.4) : 0.15;
+        window._renderFrameCount = 0;
+        const pMs = window._lastPhysMs || 0.8;
+        const frameBudgetMs = cap > 0 ? (1000 / cap) : 16.6;
+        const cpuPct = Math.min(100, Math.max(1, Math.round(((rMs + pMs) / frameBudgetMs) * 100)));
+
+        let memTxt = 'N/A';
+        if (performance && performance.memory) {
+          const usedMb = (performance.memory.usedJSHeapSize / 1048576).toFixed(1);
+          memTxt = usedMb + ' МБ';
+        } else {
+          // Оценка памяти состояния проекта, если API скрыто браузером
+          const kb = Math.round(JSON.stringify(state).length / 1024);
+          memTxt = '~' + (18 + +(kb / 1024).toFixed(2)) + ' МБ';
+        }
+
+        if (overlayVisible) {
+          sFps.innerHTML = 'FPS: <b style="color:#34d399">' + shownFps + (cap > 0 ? '/' + cap : '') + '</b>';
+          sPhys.innerHTML = 'Физика: <b style="color:#fbbf24">' + pMs + ' мс</b>';
+          sCpu.innerHTML = 'Поток CPU: <b style="color:' + (cpuPct > 75 ? '#f43f5e' : '#38bdf8') + '">' + cpuPct + '%</b>';
+          sMem.innerHTML = 'Память: <b style="color:#c084fc">' + memTxt + '</b>';
+
+          fpsHist.push(shownFps);
+          physHist.push(pMs);
+          if (fpsHist.length > 50) { fpsHist.shift(); physHist.shift(); }
+
+          const ctx = gCanvas.getContext('2d');
+          ctx.clearRect(0, 0, gCanvas.width, gCanvas.height);
+
+          // Зелёная линия FPS
+          ctx.strokeStyle = '#10b981';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          fpsHist.forEach((v, i) => {
+            const x = (i / 49) * gCanvas.width;
+            const y = gCanvas.height - 4 - (Math.min(144, v) / 144) * (gCanvas.height - 10);
+            if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+          });
+          ctx.stroke();
+
+          // Жёлтая линия времени кадра физики (мс)
+          ctx.strokeStyle = '#fbbf24';
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          physHist.forEach((v, i) => {
+            const x = (i / 49) * gCanvas.width;
+            const y = gCanvas.height - 4 - (Math.min(25, v) / 25) * (gCanvas.height - 10);
+            if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+          });
+          ctx.stroke();
+        }
+
+        rafFrames = 0;
+        lastSecTs = now;
+      }
+      requestAnimationFrame(countRaf);
+    };
+    requestAnimationFrame(countRaf);
+
+  /* === КНОПКА НАСТРОЕК И МИНИ-ГАЙДА ПО ГОРЯЧИМ КЛАВИШАМ В ШАПКЕ === */
+  (function initHelpAndSettingsModal() {
+    const topBar = document.querySelector('.topbar') || document.querySelector('header') || document.body;
+    const gearMainBtn = document.createElement('button');
+    gearMainBtn.id = 'btnMainSettings';
+    gearMainBtn.textContent = '⚙ Гайд / Клавиши';
+    gearMainBtn.title = 'Настройки симулятора и справочник горячих клавиш (F1)';
+    gearMainBtn.style.cssText = 'margin-left:6px;background:#1e293b;border:1px solid #475569;color:#f8fafc;padding:4px 10px;border-radius:6px;cursor:pointer;font-size:12px;font-weight:600;';
+    topBar.appendChild(gearMainBtn);
+
+    const backdrop = document.createElement('div');
+    backdrop.style.cssText = 'display:none;position:fixed;inset:0;background:rgba(2,6,23,0.78);z-index:10000;align-items:center;justify-content:center;backdrop-filter:blur(4px);';
+
+    const box = document.createElement('div');
+    box.style.cssText = 'width:540px;max-width:94vw;background:#0f172a;border:1px solid #334155;border-radius:10px;padding:16px;color:#e2e8f0;box-shadow:0 20px 50px rgba(0,0,0,0.85);font-size:12px;';
+
+    const hdr = document.createElement('div');
+    hdr.style.cssText = 'display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #1e293b;padding-bottom:8px;margin-bottom:10px;';
+    const hTitle = document.createElement('b');
+    hTitle.textContent = '⚙ Настройки и справочник управления (ChipForge Lab)';
+    hTitle.style.cssText = 'font-size:14px;color:#38bdf8;';
+    const closeBtn = document.createElement('button');
+    closeBtn.textContent = '✕';
+    closeBtn.style.cssText = 'background:#1e293b;border:1px solid #475569;color:#fff;border-radius:5px;padding:2px 8px;cursor:pointer;';
+    hdr.append(hTitle, closeBtn);
+
+    // Вкладки внутри окна: [Горячие клавиши] и [Краткий гайд]
+    const tabsRow = document.createElement('div');
+    tabsRow.style.cssText = 'display:flex;gap:6px;margin-bottom:10px;';
+    const tabKeys = document.createElement('button');
+    tabKeys.textContent = '⌨ Комбинации клавиш';
+    const tabGuide = document.createElement('button');
+    tabGuide.textContent = '📖 Мини-гайд по уровням';
+    [tabKeys, tabGuide].forEach(b => {
+      b.style.cssText = 'flex:1;padding:6px;border-radius:6px;border:1px solid #334155;background:#1e293b;color:#cbd5e1;cursor:pointer;font-weight:700;font-size:12px;';
+    });
+    tabsRow.append(tabKeys, tabGuide);
+
+    const contentArea = document.createElement('div');
+    contentArea.style.cssText = 'max-height:340px;overflow-y:auto;line-height:1.45;';
+
+    const renderKeysTab = () => {
+      tabKeys.style.background = '#0284c7'; tabKeys.style.color = '#fff';
+      tabGuide.style.background = '#1e293b'; tabGuide.style.color = '#cbd5e1';
+      const rows = [
+        ['Tab (на Уровне 0)', 'Быстрое переключение: Редактор формы платы ↔ Расстановка деталей'],
+        ['R', 'Поворот выбранного блока, слота M.2 (0/90/180/270°), планки или сопла кулера'],
+        ['Ctrl + D', 'Дублировать выбранный блок, чиплет, модуль памяти или элемент СО'],
+        ['Ctrl + Колёсико мыши', 'Плавное масштабирование (Зум) рабочей доски на любом уровне'],
+        ['ЛКМ (зажать и тянуть)', 'Перемещение блоков, чиплетов, углов полигона платы и узлов трубок'],
+        ['ПКМ по элементу / точке', 'Удалить блок, модуль, узел или сбросить элемент'],
+        ['ПКМ по грани платы', 'Добавить новую точку изгиба контура платы (в режиме «Форма платы»)'],
+        ['Enter / ПКМ (Уровень -1)', 'Завершить прокладку тепловой трубки (Escape — отменить)'],
+        ['Shift + ЛКМ по кулеру', 'Повернуть направление выдува турбины / вентилятора на 90°'],
+        ['F1 / F2', 'F1 — открыть этот справочник • F2 — монитор FPS, физики и памяти движка']
+      ];
+      contentArea.innerHTML = rows.map(r =>
+        '<div style="display:flex;justify-content:space-between;gap:10px;padding:5px 6px;border-bottom:1px solid #1e293b;">' +
+        '<kbd style="background:#1e293b;border:1px solid #475569;padding:2px 6px;border-radius:4px;color:#fbbf24;font-family:monospace;white-space:nowrap;">' + r[0] + '</kbd>' +
+        '<span style="color:#cbd5e1;text-align:right;">' + r[1] + '</span></div>'
+      ).join('');
+    };
+
+    const renderGuideTab = () => {
+      tabGuide.style.background = '#0284c7'; tabGuide.style.color = '#fff';
+      tabKeys.style.background = '#1e293b'; tabKeys.style.color = '#cbd5e1';
+      contentArea.innerHTML =
+        '<div style="display:flex;flex-direction:column;gap:8px;color:#cbd5e1;">' +
+        '<div style="background:#1e293b;padding:8px;border-radius:6px;"><b style="color:#38bdf8;">◈ Уровень 2 (Кристалл):</b> Размещайте P/E-ядра, GPU-кластеры, RT, NPU и кэш L3. Двойной клик по чиплету на Уровне 1 открывает его изнутри.</div>' +
+        '<div style="background:#1e293b;padding:8px;border-radius:6px;"><b style="color:#34d399;">▣ Уровень 1 (Подложка):</b> Компонуйте чиплеты (EMIB / CoWoS), следите за выходом годных кристаллов (модель Мёрфи) и лимитами PL.</div>' +
+        '<div style="background:#1e293b;padding:8px;border-radius:6px;"><b style="color:#fbbf24;">⊞ Уровень 0 (Плата PCB):</b> Задавайте форму платы точками Безье (Tab), ставьте слоты M.2 и ОЗУ (каналы A+B дают 2-канал), VRM, порты БП и коннектор АКБ.</div>' +
+        '<div style="background:#1e293b;padding:8px;border-radius:6px;"><b style="color:#f472b6;">❄ Уровень -1 (Охлаждение):</b> Накрывайте чипы медными пятками, тяните изогнутые трубки к радиаторам, ставьте кулеры и проверяйте высоту СО по оси Z.</div>' +
+        '</div>';
+    };
+
+    tabKeys.onclick = renderKeysTab;
+    tabGuide.onclick = renderGuideTab;
+    renderKeysTab();
+
+    const toggleModal = (show) => { backdrop.style.display = show ? 'flex' : 'none'; };
+    gearMainBtn.onclick = () => toggleModal(true);
+    closeBtn.onclick = () => toggleModal(false);
+    backdrop.onclick = e => { if (e.target === backdrop) toggleModal(false); };
+
+    window.addEventListener('keydown', e => {
+      if (e.key === 'F1') {
+        e.preventDefault();
+        toggleModal(backdrop.style.display !== 'flex');
+      } else if (e.key === 'Escape' && backdrop.style.display === 'flex') {
+        toggleModal(false);
+      }
+    });
+
+    box.append(hdr, tabsRow, contentArea);
+    backdrop.appendChild(box);
+    document.body.appendChild(backdrop);
+  })();
+
+  })();

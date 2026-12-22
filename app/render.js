@@ -19,13 +19,28 @@ function finishActivePipe() {
 }
 
 let _rafPending = false;
+let _lastRenderTs = 0;
+window._lastRenderMs = 0;
+window._renderFrameCount = 0;
+
 function render() {
   if (_rafPending) return;
   _rafPending = true;
-  requestAnimationFrame(() => {
+  const stepTick = (now) => {
+    const cap = state.fpsCap || 0;
+    const minInterval = cap > 0 ? (1000 / cap) : 0;
+    if (minInterval > 0 && (now - _lastRenderTs) < minInterval - 1) {
+      requestAnimationFrame(stepTick);
+      return;
+    }
+    _lastRenderTs = now;
     _rafPending = false;
+    const t0 = performance.now();
     renderNow();
-  });
+    window._lastRenderMs = +(performance.now() - t0).toFixed(2);
+    window._renderFrameCount++;
+  };
+  requestAnimationFrame(stepTick);
 }
 function renderNow() {
   if (state.fanCurveEnabled) simulate(); // 1-й проход: вычисляем новую температуру под текущей нагрузкой
@@ -47,6 +62,17 @@ function renderNow() {
     btnHeat.textContent = 'Тепловизор: ' + (state.heatmapMode ? 'ВКЛ' : 'ВЫКЛ');
     btnHeat.classList.toggle('primary', state.heatmapMode);
   }
+const btnPwr = document.getElementById('btnPowerMode');
+if (btnPwr) {
+  const pm = state.powerMode || 'mains';
+  const mapLbl = {
+    mains: '🔌 Питание: Сеть (100%)',
+    hybrid: '⚡ Питание: Гибрид (85%)',
+    battery: '🔋 Питание: Батарея (65%)'
+  };
+  btnPwr.textContent = mapLbl[pm] || mapLbl.mains;
+  btnPwr.classList.toggle('primary', pm === 'mains');
+}
 
   const zLbl = document.getElementById('zoomLabel');
   if (zLbl) zLbl.textContent = Math.round((state.zoom || 1) * 100) + '%';
@@ -144,9 +170,10 @@ if (state.level === 0) {
     addPcbTool('socket', '3. Новый сокет (CPU / dGPU)', 'Многопроцессорная или гибридная плата');
     addPcbTool('poly',   '4. Форма платы', 'ЛКМ: тянуть углы • ПКМ по линии: добавить точку');
     addPcbTool('choke',  '5. Дроссель VRM (1×2)', 'Сглаживает пульсации тока (1 на фазу)');
-    addPcbTool('ssd',    '6. Накопитель SSD NVMe', '512 ГБ – 4 ТБ (PCIe 4.0 / 5.0)');
+    addPcbTool('m2slot', '6. Слот M.2 (2×4)', 'Поставьте слот → кликните по нему, чтобы выбрать SSD');
     addPcbTool('wifi',   '7. Модуль Wi-Fi / BT', 'M.2 2230 или BGA (Wi-Fi 6E / Wi-Fi 7)');
     addPcbTool('port',   '8. Порты I/O и Питание', 'DC-in, ATX, 12V-2x6, USB4, HDMI, LAN');
+    addPcbTool('bat', '9. Коннектор АКБ (3×2)', 'Разъём батареи ноутбука (45 / 73 / 99 Вт·ч)');
     p.append(gTools);
     if (state.pcbTool === 'poly') {
       ensurePcbPolygon();
@@ -310,6 +337,12 @@ if (state.level === 0) {
       const gRam = el('div', 'group');
       const ramFormsList = Object.entries(RAM_FORMS || {}).map(x => ({ v: x[0], t: x[1].name }));
       addSelect(gRam, 'Форм-фактор модуля:', ramFormsList, state.ramForm || 'lp_bga', v => { state.ramForm = v; render(); });
+      if (state.ramForm === 'sodimm' || state.ramForm === 'dimm') {
+        addSelect(gRam, 'Канал слота ОЗУ:', [
+          { v: 'A', t: 'Канал A (Channel A)' },
+          { v: 'B', t: 'Канал B (Channel B)' }
+        ], state.dimSlotChannel || 'A', v => { state.dimSlotChannel = v; render(); });
+      }
 
       const rRot = el('div', 'row');
       const bRot = el('button', '', 'Повернуть модуль (R)');
@@ -387,7 +420,16 @@ if (state.pcbTool === 'port') {
   gPt.append(rotPt, el('small', 'muted', 'Разъёмы питания задают потолок мощности (Вт), а порты I/O расходуют линии PCIe.'));
   p.append(gPt);
 }
-
+if (state.pcbTool === 'm2slot') {
+  p.append(el('div', 'sec-title', 'Коннектор M.2 (2×4)'));
+  const gM2 = el('div', 'group');
+  const dirMap = { 0: '→ Вправо (0°)', 90: '↓ Вниз (90°)', 180: '← Влево (180°)', 270: '↑ Вверх (270°)' };
+  const rotM2 = el('button', '', 'Направление вылета SSD (R): ' + dirMap[state.m2SlotRot || 0]);
+  rotM2.onclick = () => { state.m2SlotRot = ((state.m2SlotRot || 0) + 90) % 360; render(); };
+  addSelect(gM2, 'Линии PCIe слота:', [{ v: 4, t: 'PCIe x4 (Полная скорость)' }, { v: 2, t: 'PCIe x2 (Урезанный слот)' }], state.m2SlotLanes || 4, v => { state.m2SlotLanes = +v; render(); });
+  gM2.append(rotM2, el('small', 'muted', 'Поставьте слот M.2 на плату, затем кликните по нему — справа откроется выбор накопителя SSD!'));
+  p.append(gM2);
+}
     return;
   }
 
@@ -710,7 +752,23 @@ const board = el('div', 'substrate');
     if (state.pcbTool === 'ram') {
       const fDef = getProp(RAM_FORMS, state.ramForm) || RAM_FORMS.lp_bga;
       const w = state.pcbRot ? fDef.h : fDef.w;
-      const h = state.pcbRot ? fDef.w : fDef.h;
+      const h = state.pcbRot ? fDef.w : fDef.h;     
+      if (state.ramForm === 'sodimm' || state.ramForm === 'dimm') {
+        if (!isPcbRectValid(x, y, w, h)) return;
+        const cand = { x, y, w, h };
+        if (state.sockets.some(s => rectsOverlap(cand, { x: s.x, y: s.y, w: s.subW, h: s.subH }))) return;
+        if ((state.dimSlots || []).some(sl => rectsOverlap(cand, getDimSlotBox(sl)))) return;
+        const nSlot = {
+          id: 'ds' + Date.now(), x, y,
+          form: state.ramForm, rot: state.pcbRot ? 90 : 0,
+          channel: state.dimSlotChannel || 'A'
+        };
+        state.dimSlots = state.dimSlots || [];
+        state.dimSlots.push(nSlot);
+        state.selectedPcbItem = { kind: 'dimslot', id: nSlot.id };
+        render();
+        return;
+      }
       if (!isPcbRectValid(x, y, w, h)) return;
       const cand = { x, y, w, h };
       if (state.sockets.some(s => rectsOverlap(cand, { x: s.x, y: s.y, w: s.subW, h: s.subH }))) return;
@@ -764,6 +822,17 @@ const board = el('div', 'substrate');
       state.chokes = state.chokes || Array.of();
       state.chokes.push({ id: 'ch' + Date.now(), x, y, w: cw, h: ch });
       render();
+      } else if (state.pcbTool === 'm2slot') {
+      const sb = getM2SlotBox({ x, y, rot: state.m2SlotRot || 0 });
+      if (!isPcbRectValid(sb.x, sb.y, sb.w, sb.h)) return;
+      const cand = { x: sb.x, y: sb.y, w: sb.w, h: sb.h };
+      if (state.sockets.some(s => rectsOverlap(cand, { x: s.x, y: s.y, w: s.subW, h: s.subH }))) return;
+      if ((state.m2Slots || []).some(sl => rectsOverlap(cand, getM2SlotBox(sl)))) return;
+      const ns = { id: 'm2s' + Date.now(), x, y, form: 'm2_2280', rot: state.m2SlotRot || 0, lanes: state.m2SlotLanes || 4 };
+      state.m2Slots = state.m2Slots || [];
+      state.m2Slots.push(ns);
+      state.selectedPcbItem = { kind: 'm2slot', id: ns.id };
+      render();
     } else if (state.pcbTool === 'ssd') {
       const fDef = getProp(SSD_FORMS, state.ssdForm || 'm2_2280') || SSD_FORMS.m2_2280;
       const sw = state.pcbRot ? fDef.h : fDef.w;
@@ -803,10 +872,18 @@ const board = el('div', 'substrate');
       if ((state.ports || []).some(pt => rectsOverlap(cand, { x: pt.x, y: pt.y, w: pt.w, h: pt.h }))) return;
       state.ports = state.ports || [];
       state.ports.push({ id: 'pt' + Date.now(), x, y, w: pw, h: ph, ptype: state.portType || 'dc_240' });
-      render();
+
+   } else if (state.pcbTool === 'bat') {
+  const bw = state.pcbRot ? 2 : 3, bh = state.pcbRot ? 3 : 2;
+  if (!isPcbRectValid(x, y, bw, bh)) return;
+  const cand = { x, y, w: bw, h: bh };
+  if (state.sockets.some(s => rectsOverlap(cand, { x: s.x, y: s.y, w: s.subW, h: s.subH }))) return;
+  const nb = { id: 'bat' + Date.now(), x, y, w: bw, h: bh, batKey: 'bat_99' };
+  state.batConnectors = [nb];
+  state.selectedPcbItem = { kind: 'bat', id: nb.id };
+  render();
     }
   };
-
   // Линии дорожек памяти до сокетов
   sim.traceDetails.forEach(td => {
     if (!td.sock) return;
@@ -915,12 +992,12 @@ const board = el('div', 'substrate');
     box.append(bLbl, sLbl);
 
 if (state.selectedPcbItem && state.selectedPcbItem.kind === 'ram' && state.selectedPcbItem.id === td.id) box.style.outline = '2px solid #fff';
-box.onclick = e => { e.stopPropagation(); state.selectedPcbItem = { kind: 'ram', id: td.id }; render(); };
-box.oncontextmenu = e => {
-  e.preventDefault();
-  state.ramChips = state.ramChips.filter(m => m.id !== td.id);
-  render();
-};
+ box.onclick = e => {
+   e.stopPropagation();
+   if (rawChip && rawChip.slotId) state.selectedPcbItem = { kind: 'dimslot', id: rawChip.slotId };
+   else state.selectedPcbItem = { kind: 'ram', id: td.id };
+   render();
+ };
 
     makeDraggable(box, rawChip, td.w, td.h, state.pcbW, state.pcbH, step,
       (nx, ny) => {
@@ -934,6 +1011,41 @@ return !state.sockets.some(s => rectsOverlap(cand, { x: s.x, y: s.y, w: s.subW, 
 );
 board.append(box);
 });
+  // Слоты оперативной памяти (SO-DIMM / DIMM)
+  (sim.dimSlotDetails || Array.of()).forEach(sl => {
+    const rawSl = (state.dimSlots || Array.of()).find(x => x.id === sl.id);
+    if (sl.sock) {
+      const x1 = 6 + (sl.x + sl.w / 2) * step, y1 = 6 + (sl.y + sl.h / 2) * step;
+      const x2 = 6 + (sl.sock.x + sl.sock.subW / 2) * step, y2 = 6 + (sl.sock.y + sl.sock.subH / 2) * step;
+      const len = Math.hypot(x2 - x1, y2 - y1), ang = Math.atan2(y2 - y1, x2 - x1) * 180 / Math.PI;
+      const line = el('div');
+      line.style.cssText = 'position:absolute;left:' + x1 + 'px;top:' + y1 + 'px;width:' + len + 'px;height:1.5px;background:' + (sl.channel === 'A' ? 'rgba(45,212,191,0.45)' : 'rgba(96,165,250,0.45)') + ';transform-origin:0 50%;transform:rotate(' + ang + 'deg);pointer-events:none;z-index:1;';
+      board.append(line);
+    }
+
+    const box = el('div', 'block-item b-tsv');
+    const chCol = sl.channel === 'A' ? '#2dd4bf' : '#60a5fa';
+    box.style.cssText = 'left:' + (6 + sl.x * step) + 'px;top:' + (6 + sl.y * step) + 'px;width:' + (sl.w * step - 2) + 'px;height:' + (sl.h * step - 2) + 'px;z-index:4;border:2px dashed ' + chCol + ';background:rgba(15,23,42,0.55);';
+    const bLbl = el('b', '', 'Слот ' + sl.form.toUpperCase() + ' [Канал ' + sl.channel + ']'); bLbl.style.fontSize = '8px';
+    const sLbl = el('span', '', 'Клик: поставить планку'); sLbl.style.fontSize = '7px';
+    box.append(bLbl, sLbl);
+
+    if (state.selectedPcbItem && state.selectedPcbItem.kind === 'dimslot' && state.selectedPcbItem.id === sl.id) box.style.outline = '2px solid #fff';
+    box.onclick = e => { e.stopPropagation(); state.selectedPcbItem = { kind: 'dimslot', id: sl.id }; render(); };
+    box.oncontextmenu = e => {
+      e.preventDefault();
+      state.dimSlots = (state.dimSlots || Array.of()).filter(x => x.id !== sl.id);
+      state.ramChips = (state.ramChips || Array.of()).filter(m => m.slotId !== sl.id);
+      if (state.selectedPcbItem && state.selectedPcbItem.id === sl.id) state.selectedPcbItem = null;
+      render();
+    };
+
+    makeDraggable(box, rawSl, sl.w, sl.h, state.pcbW, state.pcbH, step,
+      (nx, ny) => isPcbRectValid(nx, ny, sl.w, sl.h),
+      (nx, ny) => { if (rawSl) { rawSl.x = nx; rawSl.y = ny; } }
+    );
+    board.append(box);
+  });
   // Блоки питания VRM (2x2)
   sim.vrmDetails.forEach(vd => {
     const rawVrm = state.vrmBlocks.find(v => v.id === vd.id);
@@ -999,7 +1111,41 @@ box.oncontextmenu = e => {
     );
     board.append(box);
   });
-  // Накопители SSD NVMe
+  // Коннекторы M.2 (2x4) и линии PCIe к сокету
+  (sim.m2SlotDetails || Array.of()).forEach(sl => {
+    const rawSl = (state.m2Slots || Array.of()).find(x => x.id === sl.id);
+    if (sl.sock) {
+      const x1 = 6 + (sl.x + sl.w / 2) * step, y1 = 6 + (sl.y + sl.h / 2) * step;
+      const x2 = 6 + (sl.sock.x + sl.sock.subW / 2) * step, y2 = 6 + (sl.sock.y + sl.sock.subH / 2) * step;
+      const len = Math.hypot(x2 - x1, y2 - y1), ang = Math.atan2(y2 - y1, x2 - x1) * 180 / Math.PI;
+      const line = el('div');
+      line.style.cssText = 'position:absolute;left:' + x1 + 'px;top:' + y1 + 'px;width:' + len + 'px;height:1.5px;background:rgba(250,204,21,0.45);transform-origin:0 50%;transform:rotate(' + ang + 'deg);pointer-events:none;z-index:1;';
+      board.append(line);
+    }
+
+    const box = el('div', 'block-item b-l3');
+    box.style.cssText = 'left:' + (6 + sl.x * step) + 'px;top:' + (6 + sl.y * step) + 'px;width:' + (sl.w * step - 2) + 'px;height:' + (sl.h * step - 2) + 'px;z-index:6;border:2px solid #facc15;background:rgba(161,98,7,0.35);';
+    const bLbl = el('b', '', 'M.2'); bLbl.style.fontSize = '8px';
+    const sLbl = el('span', '', 'x' + sl.lanes + ' • ' + sl.rot + '°'); sLbl.style.fontSize = '7px';
+    box.append(bLbl, sLbl);
+
+    if (state.selectedPcbItem && state.selectedPcbItem.kind === 'm2slot' && state.selectedPcbItem.id === sl.id) box.style.outline = '2px solid #fff';
+    box.onclick = e => { e.stopPropagation(); state.selectedPcbItem = { kind: 'm2slot', id: sl.id }; render(); };
+    box.oncontextmenu = e => {
+      e.preventDefault();
+      state.m2Slots = (state.m2Slots || Array.of()).filter(x => x.id !== sl.id);
+      state.ssds = (state.ssds || Array.of()).filter(sd => sd.slotId !== sl.id);
+      if (state.selectedPcbItem && state.selectedPcbItem.id === sl.id) state.selectedPcbItem = null;
+      render();
+    };
+
+    makeDraggable(box, rawSl, sl.w, sl.h, state.pcbW, state.pcbH, step,
+      (nx, ny) => isPcbRectValid(nx, ny, sl.w, sl.h),
+      (nx, ny) => { if (rawSl) { rawSl.x = nx; rawSl.y = ny; } }
+    );
+    board.append(box);
+  });
+    // Накопители SSD NVMe (вырастают из слота M.2)
   (sim.ssdDetails || Array.of()).forEach(sd => {
     const rawSsd = (state.ssds || Array.of()).find(s => s.id === sd.id);
     const box = el('div', 'block-item b-io');
@@ -1011,21 +1157,27 @@ box.oncontextmenu = e => {
     const capTxt = sd.capGB >= 1024 ? ((sd.capGB / 1024) + 'ТБ') : (sd.capGB + 'ГБ');
     const tCls = sd.isThrottled ? 'hot' : sd.temp >= 72 ? 'warn' : '';
     const bLbl = el('b', '', 'SSD ' + capTxt + ' Gen' + sd.gen); bLbl.style.fontSize = '8px';
-    const sLbl = el('span', tCls, sd.speedMBs + ' МБ/с • ' + sd.temp + '°'); sLbl.style.fontSize = '8px';
+    const sLbl = el('span', tCls, sd.noSlot ? '⚠ Нет слота' : (sd.speedMBs + ' МБ/с • ' + sd.temp + '°')); sLbl.style.fontSize = '8px';
     box.append(bLbl, sLbl);
 
-if (state.selectedPcbItem && state.selectedPcbItem.kind === 'ssd' && state.selectedPcbItem.id === sd.id) box.style.outline = '2px solid #fff';
-box.onclick = e => { e.stopPropagation(); state.selectedPcbItem = { kind: 'ssd', id: sd.id }; render(); };
-box.oncontextmenu = e => {
-  e.preventDefault();
-  state.ssds = (state.ssds || Array.of()).filter(s => s.id !== sd.id);
-  render();
-};
+    box.onclick = e => {
+      e.stopPropagation();
+      if (rawSsd && rawSsd.slotId) state.selectedPcbItem = { kind: 'm2slot', id: rawSsd.slotId };
+      else state.selectedPcbItem = { kind: 'ssd', id: sd.id };
+      render();
+    };
+    box.oncontextmenu = e => {
+      e.preventDefault();
+      state.ssds = (state.ssds || Array.of()).filter(s => s.id !== sd.id);
+      render();
+    };
 
-    makeDraggable(box, rawSsd, sd.w, sd.h, state.pcbW, state.pcbH, step,
-      (nx, ny) => isPcbRectValid(nx, ny, sd.w, sd.h),
-      (nx, ny) => { if (rawSsd) { rawSsd.x = nx; rawSsd.y = ny; } }
-    );
+    if (!rawSsd || !rawSsd.slotId) {
+      makeDraggable(box, rawSsd, sd.w, sd.h, state.pcbW, state.pcbH, step,
+        (nx, ny) => isPcbRectValid(nx, ny, sd.w, sd.h),
+        (nx, ny) => { if (rawSsd) { rawSsd.x = nx; rawSsd.y = ny; } }
+      );
+    }
     board.append(box);
   });
   // Модули Wi-Fi / Bluetooth
@@ -1078,6 +1230,22 @@ box.oncontextmenu = e => {
     );
     board.append(box);
   });
+(state.batConnectors || []).forEach(bc => {
+  const bDef = getProp(BATTERY_DEFS, bc.batKey) || BATTERY_DEFS.bat_99;
+  const box = el('div', 'block-item b-npu');
+  box.style.cssText = 'left:' + (6 + bc.x * step) + 'px;top:' + (6 + bc.y * step) + 'px;width:' + (bc.w * step - 2) + 'px;height:' + (bc.h * step - 2) + 'px;z-index:6;border:2px solid #2dd4bf;';
+  const bLbl = el('b', '', 'BAT ' + bDef.wh + 'Wh'); bLbl.style.fontSize = '8px';
+  const sLbl = el('span', '', (state.batChargePct || 100) + '%'); sLbl.style.fontSize = '7px';
+  box.append(bLbl, sLbl);
+  if (state.selectedPcbItem && state.selectedPcbItem.kind === 'bat' && state.selectedPcbItem.id === bc.id) box.style.outline = '2px solid #fff';
+  box.onclick = e => { e.stopPropagation(); state.selectedPcbItem = { kind: 'bat', id: bc.id }; render(); };
+  box.oncontextmenu = e => { e.preventDefault(); state.batConnectors = []; state.selectedPcbItem = null; render(); };
+  makeDraggable(box, bc, bc.w, bc.h, state.pcbW, state.pcbH, step,
+    (nx, ny) => isPcbRectValid(nx, ny, bc.w, bc.h),
+    (nx, ny) => { bc.x = nx; bc.y = ny; }
+  );
+  board.append(box);
+});
 
   // Векторная форма платы и перетаскиваемые точки по углам
   ensurePcbPolygon();
@@ -1998,6 +2166,72 @@ function renderRightPanel(sim) {
     g.append(inBtn);
     p.append(g);
     if (state.selectedPcbItem && state.selectedPcbItem.kind === 'ram') {
+      const sl = (state.m2Slots || []).find(x => x.id === state.selectedPcbItem.id);
+      if (sl) {
+        const installedSsd = (state.ssds || []).find(sd => sd.slotId === sl.id);
+        p.append(el('div', 'sec-title', 'Слот M.2 (x' + (sl.lanes || 4) + ')'));
+        const gSl = el('div', 'group');
+
+        const dirMap = { 0: '→ Вправо (0°)', 90: '↓ Вниз (90°)', 180: '← Влево (180°)', 270: '↑ Вверх (270°)' };
+        const rotBtn = el('button', '', '↻ Повернуть слот: ' + dirMap[sl.rot || 0]);
+        rotBtn.onclick = () => {
+          const nextRot = ((sl.rot || 0) + 90) % 360;
+          const sb = getM2SlotBox({ x: sl.x, y: sl.y, rot: nextRot });
+          if (!isPcbRectValid(sb.x, sb.y, sb.w, sb.h)) { alert('Слот не помещается на плату при повороте!'); return; }
+          if (installedSsd) {
+            const sr = getM2SsdRect({ x: sl.x, y: sl.y, rot: nextRot }, installedSsd.form);
+            if (!isPcbRectValid(sr.x, sr.y, sr.w, sr.h)) { alert('Установленный SSD выходит за пределы платы при повороте!'); return; }
+          }
+          sl.rot = nextRot;
+          render();
+        };
+        gSl.append(rotBtn);
+
+        if (!installedSsd) {
+          addSelect(gSl, 'Форм-фактор SSD:', Object.entries(SSD_FORMS).map(x => ({ v: x[0], t: x[1].name })), state.ssdForm || 'm2_2280', v => { state.ssdForm = v; render(); });
+          addSelect(gSl, 'Объём накопителя:', [
+            { v: 512, t: '512 ГБ' }, { v: 1024, t: '1 ТБ' }, { v: 2048, t: '2 ТБ' }, { v: 4096, t: '4 ТБ' }
+          ], state.ssdCapGB || 1024, v => { state.ssdCapGB = +v; render(); });
+          addSelect(gSl, 'Поколение PCIe:', [
+            { v: 4, t: 'PCIe 4.0 x4' }, { v: 5, t: 'PCIe 5.0 x4' }
+          ], state.ssdGen || 5, v => { state.ssdGen = +v; render(); });
+
+          const insBtn = el('button', 'primary', '+ Установить SSD в этот слот');
+          insBtn.onclick = () => {
+            const formK = state.ssdForm || 'm2_2280';
+            const sr = getM2SsdRect(sl, formK);
+            if (!isPcbRectValid(sr.x, sr.y, sr.w, sr.h)) {
+              alert('Накопитель ' + formK + ' выходит за границы платы! Поверните слот или выберите более короткий SSD (2230 / 2242).');
+              return;
+            }
+            state.ssds = state.ssds || [];
+            state.ssds.push({
+              id: 'ssd' + Date.now(), slotId: sl.id, form: formK,
+              x: sr.x, y: sr.y, w: sr.w, h: sr.h,
+              capGB: state.ssdCapGB || 1024, gen: state.ssdGen || 5
+            });
+            render();
+          };
+          gSl.append(insBtn);
+        } else {
+          addSelect(gSl, 'Изменить объём SSD:', [
+            { v: 512, t: '512 ГБ' }, { v: 1024, t: '1 ТБ' }, { v: 2048, t: '2 ТБ' }, { v: 4096, t: '4 ТБ' }
+          ], installedSsd.capGB || 1024, v => { installedSsd.capGB = +v; render(); });
+          addSelect(gSl, 'Поколение шины:', [
+            { v: 4, t: 'PCIe 4.0 x4' }, { v: 5, t: 'PCIe 5.0 x4' }
+          ], installedSsd.gen || 5, v => { installedSsd.gen = +v; render(); });
+
+          const ejBtn = el('button', 'danger', '⏏ Извлечь SSD из слота');
+          ejBtn.onclick = () => {
+            state.ssds = (state.ssds || []).filter(sd => sd.id !== installedSsd.id);
+            render();
+          };
+          gSl.append(ejBtn);
+        }
+        p.append(gSl);
+      }
+    }
+    if (state.selectedPcbItem && state.selectedPcbItem.kind === 'ram') {
       const rc = state.ramChips.find(m => m.id === state.selectedPcbItem.id);
       if (rc) {
         const fDef = getProp(RAM_FORMS, rc.form) || RAM_FORMS.lp_bga;
@@ -2025,6 +2259,129 @@ function renderRightPanel(sim) {
         p.append(gSelR);
       }
     }
+
+    if (state.selectedPcbItem && state.selectedPcbItem.kind === 'm2slot') {
+      const sl = (state.m2Slots || []).find(x => x.id === state.selectedPcbItem.id);
+      if (sl) {
+        const installedSsd = (state.ssds || []).find(sd => sd.slotId === sl.id);
+        p.append(el('div', 'sec-title', 'Слот M.2 (x' + (sl.lanes || 4) + ')'));
+        const gSl = el('div', 'group');
+
+        const dirMap = { 0: '→ Вправо (0°)', 90: '↓ Вниз (90°)', 180: '← Влево (180°)', 270: '↑ Вверх (270°)' };
+        const rotBtn = el('button', '', '↻ Повернуть слот: ' + dirMap[sl.rot || 0]);
+        rotBtn.onclick = () => {
+          const nextRot = ((sl.rot || 0) + 90) % 360;
+          const sb = getM2SlotBox({ x: sl.x, y: sl.y, rot: nextRot });
+          if (!isPcbRectValid(sb.x, sb.y, sb.w, sb.h)) { alert('Слот не помещается на плату при повороте!'); return; }
+          if (installedSsd) {
+            const sr = getM2SsdRect({ x: sl.x, y: sl.y, rot: nextRot }, installedSsd.form);
+            if (!isPcbRectValid(sr.x, sr.y, sr.w, sr.h)) { alert('Установленный SSD выходит за пределы платы при повороте!'); return; }
+          }
+          sl.rot = nextRot;
+          render();
+        };
+        gSl.append(rotBtn);
+
+        if (!installedSsd) {
+          addSelect(gSl, 'Форм-фактор SSD:', Object.entries(SSD_FORMS).map(x => ({ v: x[0], t: x[1].name })), state.ssdForm || 'm2_2280', v => { state.ssdForm = v; render(); });
+          addSelect(gSl, 'Объём накопителя:', [
+            { v: 512, t: '512 ГБ' }, { v: 1024, t: '1 ТБ' }, { v: 2048, t: '2 ТБ' }, { v: 4096, t: '4 ТБ' }
+          ], state.ssdCapGB || 1024, v => { state.ssdCapGB = +v; render(); });
+          addSelect(gSl, 'Поколение PCIe:', [
+            { v: 4, t: 'PCIe 4.0 x4' }, { v: 5, t: 'PCIe 5.0 x4' }
+          ], state.ssdGen || 5, v => { state.ssdGen = +v; render(); });
+
+          const insBtn = el('button', 'primary', '+ Установить SSD в этот слот');
+          insBtn.onclick = () => {
+            const formK = state.ssdForm || 'm2_2280';
+            const sr = getM2SsdRect(sl, formK);
+            if (!isPcbRectValid(sr.x, sr.y, sr.w, sr.h)) {
+              alert('Накопитель ' + formK + ' выходит за границы платы! Поверните слот или выберите более короткий SSD (2230 / 2242).');
+              return;
+            }
+            state.ssds = state.ssds || [];
+            state.ssds.push({
+              id: 'ssd' + Date.now(), slotId: sl.id, form: formK,
+              x: sr.x, y: sr.y, w: sr.w, h: sr.h,
+              capGB: state.ssdCapGB || 1024, gen: state.ssdGen || 5
+            });
+            render();
+          };
+          gSl.append(insBtn);
+        } else {
+          addSelect(gSl, 'Изменить объём SSD:', [
+            { v: 512, t: '512 ГБ' }, { v: 1024, t: '1 ТБ' }, { v: 2048, t: '2 ТБ' }, { v: 4096, t: '4 ТБ' }
+          ], installedSsd.capGB || 1024, v => { installedSsd.capGB = +v; render(); });
+          addSelect(gSl, 'Поколение шины:', [
+            { v: 4, t: 'PCIe 4.0 x4' }, { v: 5, t: 'PCIe 5.0 x4' }
+          ], installedSsd.gen || 5, v => { installedSsd.gen = +v; render(); });
+
+          const ejBtn = el('button', 'danger', '⏏ Извлечь SSD из слота');
+          ejBtn.onclick = () => {
+            state.ssds = (state.ssds || []).filter(sd => sd.id !== installedSsd.id);
+            render();
+          };
+          gSl.append(ejBtn);
+        }
+        p.append(gSl);
+      }
+    }
+    if (state.selectedPcbItem && state.selectedPcbItem.kind === 'dimslot') {
+      const sl = (state.dimSlots || []).find(x => x.id === state.selectedPcbItem.id);
+      if (sl) {
+        const installedRam = (state.ramChips || []).find(m => m.slotId === sl.id);
+        p.append(el('div', 'sec-title', 'Слот ' + sl.form.toUpperCase() + ' (Канал ' + (sl.channel || 'A') + ')'));
+        const gDs = el('div', 'group');
+
+        addSelect(gDs, 'Канал памяти:', [
+          { v: 'A', t: 'Канал A' }, { v: 'B', t: 'Канал B' }
+        ], sl.channel || 'A', v => { sl.channel = v; render(); });
+
+        if (!installedRam) {
+          const sysMemList = Object.entries(MEM_TYPES || {}).filter(x => !x[1].gpuOnly).map(x => ({ v: x[0], t: x[1].name }));
+          addSelect(gDs, 'Стандарт ОЗУ:', sysMemList, state.sysRamType || 'ddr5', v => { state.sysRamType = v; render(); });
+          addSelect(gDs, 'Объём планки (ГБ):', [
+            { v: 8, t: '8 ГБ' }, { v: 16, t: '16 ГБ' }, { v: 24, t: '24 ГБ' }, { v: 32, t: '32 ГБ' }, { v: 64, t: '64 ГБ' }
+          ], state.sysRamCapGB || 16, v => { state.sysRamCapGB = +v; render(); });
+
+          const insR = el('button', 'primary', '+ Установить планку в слот');
+          insR.onclick = () => {
+            const sb = getDimSlotBox(sl);
+            state.ramChips = state.ramChips || [];
+            state.ramChips.push({
+              id: 'm' + Date.now(), slotId: sl.id,
+              x: sb.x, y: sb.y, w: sb.w, h: sb.h,
+              form: sl.form, capGB: state.sysRamCapGB || 16,
+              memKey: state.sysRamType || 'ddr5'
+            });
+            render();
+          };
+          gDs.append(insR);
+        } else {
+          addSelect(gDs, 'Объём планки (ГБ):', [
+            { v: 8, t: '8 ГБ' }, { v: 16, t: '16 ГБ' }, { v: 24, t: '24 ГБ' }, { v: 32, t: '32 ГБ' }, { v: 64, t: '64 ГБ' }
+          ], installedRam.capGB || 16, v => { installedRam.capGB = +v; render(); });
+
+          const ejR = el('button', 'danger', '⏏ Извлечь планку из слота');
+          ejR.onclick = () => {
+            state.ramChips = (state.ramChips || []).filter(m => m.id !== installedRam.id);
+            render();
+          };
+          gDs.append(ejR);
+        }
+        p.append(gDs);
+      }
+    }
+    if (state.selectedPcbItem && state.selectedPcbItem.kind === 'bat') {
+      const bc = (state.batConnectors || []).find(x => x.id === state.selectedPcbItem.id);
+      if (bc) {
+        p.append(el('div', 'sec-title', 'Аккумуляторная батарея (АКБ)'));
+        const gBat = el('div', 'group');
+        addSelect(gBat, 'Модель АКБ:', Object.entries(BATTERY_DEFS).map(x => ({ v: x[0], t: x[1].name })), bc.batKey || 'bat_99', v => { bc.batKey = v; render(); });
+        addSlider(gBat, 'Текущий заряд АКБ (%)', 5, 100, 5, state.batChargePct || 100, v => { state.batChargePct = v; render(); });
+        p.append(gBat);
+      }
+    }
     p.append(el('div', 'sec-title', 'Сводка платы и шины памяти'));
     const gM = el('div', 'group');
     const addR = (k, v, cls) => { const r = el('div', 'row'); r.append(el('span', '', k), el('b', cls || '', v)); gM.append(r); };
@@ -2036,6 +2393,12 @@ function renderRightPanel(sim) {
     const ssdTxt = (sim.totalSsdGB || 0) >= 1024 ? ((sim.totalSsdGB / 1024).toFixed(1) + ' ТБ') : ((sim.totalSsdGB || 0) + ' ГБ');
     addR('Накопители SSD:', ssdTxt + ' (Пик ' + (sim.maxSsdTemp || 36) + '°C)', (sim.maxSsdTemp || 36) > 82 ? 'hot' : 'ok');
     addR('Пульсации VRM (Ripple):', (sim.vrmRipplePct || 0) + '%', (sim.vrmRipplePct || 0) > 25 ? 'warn' : 'ok');
+    if (sim.batDef) {
+  const batTxt = sim.batDef.wh + ' Вт·ч (' + (state.batChargePct || 100) + '%) • ~' + sim.runtimeH + ' ч';
+  addR('Батарея / Автономность:', batTxt, sim.isBatLimited ? 'hot' : 'ok');
+} else if (sim.powerMode === 'battery') {
+  addR('Питание от батареи:', '⚠ АКБ не подключена!', 'hot');
+}
     p.append(gM);
     return;
   }

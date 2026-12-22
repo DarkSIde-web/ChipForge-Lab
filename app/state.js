@@ -39,8 +39,8 @@ const MEM_TYPES = {
 };
 
 const RAM_FORMS = {
-  dimm:   { name: 'DIMM Десктоп (133мм)',        w: 2, h: 24, latMod: 3.5,  bus: 64,   defGB: 16, gpu: false },
-  sodimm: { name: 'SO-DIMM Ноутбук (68мм)',      w: 2, h: 14, latMod: 1.5,  bus: 64,   defGB: 16, gpu: false },
+  sodimm: { name: 'Планка SO-DIMM (Ноутбук • 70×30 мм)', w: 14, h: 6, bus: 64, defGB: 16, latMod: 2.5, gpu: false },
+  dimm:   { name: 'Планка DIMM (Десктоп • 133×10 мм)',  w: 2, h: 26, bus: 64, defGB: 16, latMod: 4.0, gpu: false },
   lp_bga: { name: 'BGA Распайка LPDDR (10×15мм)',w: 2, h: 3,  latMod: -2.0, bus: 64,   defGB: 16, gpu: false },
   g_bga:  { name: 'VRAM Банка GDDR (15×15мм)',   w: 3, h: 3,  latMod: 0,    bus: 32,   defGB: 4,  gpu: true },
   hbm_st: { name: 'HBM3e Стек (15×20мм)',        w: 3, h: 4,  latMod: -4.0, bus: 1024, defGB: 16, gpu: true }
@@ -96,6 +96,11 @@ const PORT_DEFS = {
   lan_25:   { name: 'Сеть 2.5G Ethernet (RJ45)', kind: 'io', pwrW: 0, pcie: 1, w: 3, h: 3, tag: 'LAN 2.5G', cls: 'b-rt' },
   lan_10:   { name: 'Сеть 10G Ethernet (RJ45)', kind: 'io', pwrW: 0, pcie: 2, w: 3, h: 3, tag: 'LAN 10G', cls: 'b-rt' }
 };
+const BATTERY_DEFS = {
+  bat_45: { name: 'АКБ 45 Вт·ч (Ультрабук • до 55 Вт)', wh: 45, maxW: 55 },
+  bat_73: { name: 'АКБ 73 Вт·ч (Средний • до 90 Вт)',   wh: 73, maxW: 90 },
+  bat_99: { name: 'АКБ 99 Вт·ч (Флагман • до 125 Вт)', wh: 99, maxW: 125 }
+};
 
 const PIPE_CAP = { 6: 35, 8: 55, 10: 82 };
 const PIPE_CELL_W = { 6: 1.2, 8: 1.6, 10: 2.0 };
@@ -120,6 +125,11 @@ const state = {
     { id: 'pt1', x: 2, y: 12, w: 3, h: 2, ptype: 'dc_240' },
     { id: 'pt2', x: 2, y: 16, w: 2, h: 2, ptype: 'usb4' },
     { id: 'pt3', x: 2, y: 20, w: 3, h: 2, ptype: 'hdmi21' }
+  ],
+  powerMode: 'mains', // 'mains' (Сеть) | 'hybrid' (Гибрид) | 'battery' (Батарея)
+  batChargePct: 100,
+  batConnectors: [
+    { id: 'bat1', x: 18, y: 27, w: 3, h: 2, batKey: 'bat_99' }
   ],
 
   // Габариты платы PCB (1 клетка = 5 мм)
@@ -272,6 +282,18 @@ const state = {
   ssds: [
     { id: 'ssd1', x: 14, y: 21, w: 16, h: 4, form: 'm2_2280', capGB: 2048, gen: 5 }
   ],
+
+  m2SlotForm: 'm2_2280',
+  m2SlotRot: 90,     // 0: вправо, 90: вниз, 180: влево, 270: вверх
+  m2SlotLanes: 4,
+  m2Slots: [
+    { id: 'm2s1', x: 6, y: 16, form: 'm2_2280', rot: 90, lanes: 4 }
+  ],
+  dimSlotForm: 'sodimm',
+  dimSlotRot: 0,      // 0: горизонтально (14×3), 90: вертикально (3×14)
+  dimSlotChannel: 'A',
+  dimSlots: [],
+
   // Беспроводные модули Wi-Fi / BT
   wifis: [
     { id: 'wf1', x: 3, y: 19, w: 4, h: 6, form: 'm2_2230', gen: 'wifi7' }
@@ -319,8 +341,8 @@ const state = {
     { id: 'fan1', x: 19, y: 7, w: 8, h: 8, rpmPct: 65, ftype: 'blower', dir: 'up', dir2: 'none', nozzle: 2 }
   ],
   coolDucts: []
+  
 };
-
 /* === ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ === */
 
 function el(tag, cls, text) {
@@ -454,6 +476,9 @@ function applyLoadedState(loaded) {
   if (typeof ensurePcbMask === 'function') ensurePcbMask();
   if (typeof render === 'function') render();
   state.ports = Array.isArray(loaded.ports) ? loaded.ports : Array.of();
+  state.m2Slots = Array.isArray(loaded.m2Slots) ? loaded.m2Slots : Array.of();
+  state.dimSlots = Array.isArray(loaded.dimSlots) ? loaded.dimSlots : Array.of();
+  state.powerMode = loaded.powerMode || 'mains'; state.batConnectors = Array.isArray(loaded.batConnectors) ? loaded.batConnectors : [];
 }
 
 function importProjectJson(file) {
@@ -473,20 +498,17 @@ function importProjectJson(file) {
 /* === ПРОИЗВОЛЬНАЯ ФОРМА ПЛАТЫ (МАСКА ТЕКСТОЛИТА) === */
 
 function ensurePcbMask() {
-  if (!state.pcbMask || state.pcbMask.length !== state.pcbH || (state.pcbMask[0] && state.pcbMask[0].length !== state.pcbW)) {
-    const old = state.pcbMask;
-    state.pcbMask = Array.from({ length: state.pcbH }, (_, y) =>
-      Array.from({ length: state.pcbW }, (_, x) => (old && old[y] && old[y][x] !== undefined) ? old[y][x] : 1)
-    );
+  if (!state.pcbMask || state.pcbMask.length !== state.pcbH || state.pcbMask[0].length !== state.pcbW) {
+    state.pcbMask = Array.from({ length: state.pcbH }, () => Array(state.pcbW).fill(0));
+    if (typeof syncPolygonToMask === 'function') syncPolygonToMask();
   }
 }
-
-function isPcbRectValid(rx, ry, rw, rh) {
+function isPcbRectValid(x, y, w, h) {
   ensurePcbMask();
-  if (rx < 0 || ry < 0 || rx + rw > state.pcbW || ry + rh > state.pcbH) return false;
-  for (let y = ry; y < ry + rh; y++) {
-    for (let x = rx; x < rx + rw; x++) {
-      if (!state.pcbMask[y][x]) return false;
+  if (x < 0 || y < 0 || x + w > state.pcbW || y + h > state.pcbH) return false;
+  for (let yy = y; yy < y + h; yy++) {
+    for (let xx = x; xx < x + w; xx++) {
+      if (state.pcbMask[yy][xx] !== 1) return false;
     }
   }
   return true;
@@ -944,7 +966,7 @@ function pointInPoly(px, py, pts) {
 function syncPolygonToMask() {
   ensurePcbPolygon();
   const smoothPts = samplePolygonPoints(state.pcbPolygon);
-  ensurePcbMask();
+  state.pcbMask = Array.from({ length: state.pcbH }, () => Array(state.pcbW).fill(0));
   const holes = state.pcbHoles || [];
   for (let y = 0; y < state.pcbH; y++) {
     for (let x = 0; x < state.pcbW; x++) {
@@ -1040,4 +1062,33 @@ function getCoolZoneBounds() {
     gridH: bh + m * 2,
     m
   };
+}
+/* === ГЕОМЕТРИЯ СЛОТОВ M.2 (2×4) И ВЫРАСТАЮЩИХ SSD === */
+
+function getM2SlotBox(slot) {
+  const rot = slot.rot || 0;
+  // При rot 0 или 180 (накопитель идёт влево/вправо) слот вертикальный 2×4; при 90 или 270 — горизонтальный 4×2
+  const w = (rot === 0 || rot === 180) ? 2 : 4;
+  const h = (rot === 0 || rot === 180) ? 4 : 2;
+  return { x: slot.x, y: slot.y, w, h };
+}
+
+function getM2SsdRect(slot, formKey) {
+  const fDef = getProp(SSD_FORMS, formKey || slot.form || 'm2_2280') || SSD_FORMS.m2_2280;
+  const len = Math.max(fDef.w, fDef.h); // длина плашки SSD (6, 8 или 16 кл.)
+  const wid = 4;                        // ширина M.2 = 4 клетки (22 мм)
+  const rot = slot.rot || 0;
+
+  if (rot === 0)   return { x: slot.x + 2, y: slot.y, w: len, h: wid };   // вправо от слота 2×4
+  if (rot === 90)  return { x: slot.x, y: slot.y + 2, w: wid, h: len };   // вниз от слота 4×2
+  if (rot === 180) return { x: slot.x - len, y: slot.y, w: len, h: wid }; // влево от слота 2×4
+  return { x: slot.x, y: slot.y - len, w: wid, h: len };                  // 270: вверх от слота 4×2
+}
+/* === ГЕОМЕТРИЯ СЛОТОВ ПАМЯТИ (SO-DIMM / DIMM) === */
+
+function getDimSlotBox(slot) {
+  const fDef = getProp(RAM_FORMS, slot.form || 'sodimm') || RAM_FORMS.sodimm;
+  const w = (slot.rot || 0) === 90 ? fDef.h : fDef.w;
+  const h = (slot.rot || 0) === 90 ? fDef.w : fDef.h;
+  return { x: slot.x, y: slot.y, w, h };
 }
