@@ -55,12 +55,44 @@ if (btnPwr) {
       render();
       return;
     }
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
-      e.preventDefault();
-      duplicateSelected();
-      return;
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.code === 'KeyZ') {
+    e.preventDefault();
+    if (typeof undoState === 'function') undoState();
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && (e.code === 'KeyX' || e.code === 'KeyY' || (e.shiftKey && e.code === 'KeyZ'))) {
+    e.preventDefault();
+    if (typeof redoState === 'function') redoState();
+    return;
+  }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
+    e.preventDefault();
+    duplicateSelected();
+    return;
+  }
+    if (document.activeElement && (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'SELECT' || document.activeElement.tagName === 'TEXTAREA')) return;
+    if (!e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (e.code === 'BracketLeft') {
+        state.leftDrawerClosed = false;
+        state.leftDrawerCollapsed = !state.leftDrawerCollapsed;
+        render();
+        return;
+      }
+      if (e.code === 'BracketRight') {
+        state.rightDrawerClosed = false;
+        state.rightDrawerCollapsed = !state.rightDrawerCollapsed;
+        render();
+        return;
+      }
+      if (e.key === 'Escape' && (!state.activePipePts || state.activePipePts.length === 0)) {
+        if (!state.leftDrawerClosed || !state.rightDrawerClosed) {
+          state.leftDrawerClosed = true;
+          state.rightDrawerClosed = true;
+          render();
+          return;
+        }
+      }
     }
-    if (document.activeElement && (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'SELECT')) return;
     const k = e.key.toLowerCase();
 
     if (k === 'r') {
@@ -112,14 +144,22 @@ if (btnPwr) {
   const runBtn = document.getElementById('btnBenchRun');
   const canvas = document.getElementById('benchCanvas');
   let timer = null;
+  let savedBenchWorkload = null;
   let lastGraphSnapshot = null;
   let hoverTickIdx = -1;
 
-  const stopBench = () => {
-    if (timer) { clearInterval(timer); timer = null; }
-    runBtn.disabled = false;
-    runBtn.textContent = '▶ Запустить снова';
-  };
+const stopBench = () => {
+  if (timer) { clearInterval(timer); timer = null; }
+  if (savedBenchWorkload !== null) {
+    state.workload = savedBenchWorkload;
+    if (wSel) wSel.value = savedBenchWorkload;
+    savedBenchWorkload = null;
+    render();
+  }
+  runBtn.disabled = false;
+  runBtn.textContent = '▶ Запустить снова';
+};
+
   function syncBenchControls() {
     const mode = document.getElementById('benchModeSel').value;
     const resSel = document.getElementById('benchResSel');
@@ -331,7 +371,7 @@ stopBench();
 runBtn.disabled = true;
 reportBox.style.display = 'none';
 hoverTickIdx = -1;
-const prevWorkload = state.workload;
+savedBenchWorkload = state.workload;
 const mode = document.getElementById('benchModeSel').value;
 const resKey = document.getElementById('benchResSel').value;      // '1080p' | '1440p' | '4k'
 const presetKey = document.getElementById('benchPresetSel').value;// 'low' | 'med' | 'high' | 'ultra'
@@ -380,7 +420,7 @@ const icPen = state.sockets.some(s => s.chiplets.length > 1) ? (1 - (baseSim.icL
 const latPen = Math.max(0.78, 1 - Math.max(0, (baseSim.totalMemLatency || 65) - 65) * 0.003);
 const rtMult = useRt ? (1 - Math.max(0.05, 0.36 - (baseSim.totalRT || 0) * 0.004) + Math.min(0.28, rawNpuTops * 0.0012)) : 1.0;
 let tick = 0;
-let curCpuT = 40, curGpuT = 40;
+let curCpuT = 40, curGpuT = 40, curVramT = 40, curVrmT = 40;
 let peakCpuT = 40, peakGpuT = 40, peakVramT = 40, peakVrmT = 40;
 let peakNoiseDb = 0, noiseSum = 0;
 let fpsSum = 0, renderPtsSum = 0, tokSum = 0;
@@ -446,8 +486,10 @@ const rCpuT = Math.round(curCpuT), rGpuT = Math.round(curGpuT);
 const maxChipT = Math.max(rCpuT, rGpuT);
 if (rCpuT > peakCpuT) peakCpuT = rCpuT;
 if (rGpuT > peakGpuT) peakGpuT = rGpuT;
-if (sim.maxRamTemp > peakVramT) peakVramT = sim.maxRamTemp;
-if (sim.maxVrmTemp > peakVrmT) peakVrmT = sim.maxVrmTemp;
+curVramT += ((sim.maxRamTemp + heatSoak * 0.7) - curVramT) * (thermalInertia * 0.9) + (Math.random() * 0.6 - 0.3);
+curVrmT += ((sim.maxVrmTemp + heatSoak * 0.7) - curVrmT) * (thermalInertia * 0.95) + (Math.random() * 0.6 - 0.3);
+if (Math.round(curVramT) > peakVramT) peakVramT = Math.round(curVramT);
+if (Math.round(curVrmT) > peakVrmT) peakVrmT = Math.round(curVrmT);
 const curNoise = sim.totalNoiseDb || 0;
 if (curNoise > peakNoiseDb) peakNoiseDb = curNoise;
 noiseSum += curNoise;
@@ -504,10 +546,21 @@ histPerf, histTemp, histNoise, histScene
 drawBenchmarkChart(lastGraphSnapshot, hoverTickIdx);
 if (tick >= totalTicks) {
 stopBench();
-state.workload = prevWorkload;
-if (wSel) wSel.value = prevWorkload;
-render();
+state.benchEverRun = true;
 const avgNoiseDb = +(noiseSum / totalTicks).toFixed(1);
+const pm = state.powerMode || 'mains';
+const pwrModeStr = pm === 'battery' ? 'От батареи (TDP ×0.65)' : pm === 'hybrid' ? 'Гибрид (TDP ×0.85)' : 'От сети (100% TDP)';
+let adviceTxt = '💡 Система сбалансирована: температуры и шум в пределах нормы.';
+if (Math.max(peakCpuT, peakGpuT) >= 90) {
+  adviceTxt = '💡 Совет: Пик температуры ≥90°C — добавьте андервольтинг (-35 мВ), PTM7950 или увеличьте обороты кулеров.';
+} else if (peakNoiseDb >= 48) {
+  adviceTxt = '💡 Совет: Высокий шум (' + peakNoiseDb + ' дБА) — снизьте FPI радиаторов или замените турбину на осевой кулер.';
+} else if (sim.isSingleChannel) {
+  adviceTxt = '💡 Совет: ОЗУ работает в 1-канальном режиме — добавьте планку во второй канал (A + B) для прироста FPS.';
+} else if (pm === 'battery') {
+  adviceTxt = '💡 Режим от батареи: лимиты мощности снижены для автономности; переключите на «Сеть» для максимума FPS.';
+}
+
 reportBox.replaceChildren();
 reportBox.style.display = 'flex';
 const gridRep = el('div', 'bench-report-grid');
@@ -520,10 +573,11 @@ if (mode === 'ai_llm') {
 const avgTok = +(tokSum / totalTicks).toFixed(1);
 banner.textContent = '✓ ИИ-сценарий завершён! Средняя скорость: ' + avgTok + ' tok/s';
 banner.style.color = '#2dd4bf';
-addRep('Генерация токенов:', avgTok + ' tok/s', 'ok');
-addRep('Пик CPU / GPU:', peakCpuT + '° / ' + (temps.hasGpu ? (peakGpuT + '°C') : 'N/A'), maxChipT >= 90 ? 'hot' : 'ok');
-addRep('Шум СО (Средн. / Пик):', avgNoiseDb + ' / ' + peakNoiseDb + ' дБА', peakNoiseDb >= 48 ? 'hot' : 'ok');
-addRep('Пик VRAM / VRM:', peakVramT + '° / ' + peakVrmT + '°C', (peakVramT >= 95 || peakVrmT >= 100) ? 'hot' : 'ok');
+        addRep('Генерация токенов:', avgTok + ' tok/s', 'ok');
+        addRep('Пик темп. CPU / GPU:', peakCpuT + '°C / ' + (temps.hasGpu ? (peakGpuT + '°C') : 'N/A'), Math.max(peakCpuT, peakGpuT) >= 92 ? 'hot' : 'ok');
+        addRep('Пик VRAM / VRM:', peakVramT + '°C / ' + peakVrmT + '°C', Math.max(peakVramT, peakVrmT) >= 95 ? 'hot' : 'ok');
+        addRep('Шум СО (Пик / Средн.):', peakNoiseDb + ' / ' + avgNoiseDb + ' дБА', peakNoiseDb >= 48 ? 'hot' : 'ok');
+        addRep('Режим питания:', pwrModeStr, pm === 'mains' ? 'ok' : 'warn');
 } else if (mode === 'cpu_render') {
 const avgPts = Math.round(renderPtsSum / totalTicks);
 banner.textContent = '✓ Рендеринг завершён! Итоговый рейтинг: ' + avgPts + ' pts';
@@ -544,18 +598,65 @@ addRep('Пик VRAM / VRM:', peakVramT + '° / ' + peakVrmT + '°C', (peakVramT 
 }
 const tipLine = el('div', '', '💡 Наведите курсор мыши на график выше, чтобы посмотреть точную телеметрию по секундам.');
 tipLine.style.cssText = 'font-size:11px;color:#94a3b8;margin-top:2px;';
+      const runRecord = {
+        ts: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+        mode,
+        res: resKey,
+        preset: presetKey,
+        fg: activeFg,
+        rt: useRt,
+        powerMode: state.powerMode || 'mains',
+        wearCycles: state.wearEnabled ? Math.round(state.wearCycles || 0) : 0,
+        summary: banner.textContent.replace('✓ ', ''),
+        peaks: { cpuC: peakCpuT, gpuC: temps.hasGpu ? peakGpuT : null, vramC: peakVramT, vrmC: peakVrmT, noiseDb: peakNoiseDb }
+      };
+
+      let benchHistList = [];
+      try {
+        benchHistList = JSON.parse(localStorage.getItem('chipforge_bench_history') || '[]');
+        if (!Array.isArray(benchHistList)) benchHistList = [];
+      } catch (_) { benchHistList = []; }
+      benchHistList.unshift(runRecord);
+      if (benchHistList.length > 10) benchHistList.length = 10;
+      try { localStorage.setItem('chipforge_bench_history', JSON.stringify(benchHistList)); } catch (_) {}
+
+      const jsonBtn = el('button', '', '💾 Скачать отчёт JSON');
+      jsonBtn.style.marginTop = '4px';
+      jsonBtn.onclick = () => {
+        const blob = new Blob([JSON.stringify({ current: runRecord, history: benchHistList }, null, 2)], { type: 'application/json;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'benchmark_report_' + Date.now() + '.json';
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 250);
+      };
+
+      const histBox = el('div', '');
+      histBox.style.cssText = 'margin-top:6px;padding-top:6px;border-top:1px solid #1e293b;font-size:11px;color:#94a3b8;';
+      histBox.append(el('b', '', '🕒 История последних прогонов (' + benchHistList.length + '/10):'));
+      benchHistList.slice(0, 5).forEach(h => {
+        const rowH = el('div', '', '[' + h.ts + '] ' + h.summary + ' • Пик: ' + h.peaks.cpuC + '°/' + (h.peaks.gpuC ?? '-') + '°C');
+        rowH.style.marginTop = '2px';
+        histBox.append(rowH);
+      });
 const mdBtn = el('button', '', '📋 Скопировать отчёт в Markdown');
 mdBtn.style.marginTop = '4px';
 mdBtn.onclick = () => {
-  const mdText = '### Отчёт ChipForge Lab v2.2\n' +
-    '- **Результат:** ' + banner.textContent.replace('✓ ', '') + '\n' +
-    '- **Пик темп.:** CPU ' + peakCpuT + '°C | GPU ' + (temps.hasGpu ? (peakGpuT + '°C') : 'N/A') + ' | VRAM ' + peakVramT + '°C | VRM ' + peakVrmT + '°C\n' +
-    '- **Шум СО:** пик ' + peakNoiseDb + ' дБА (средн. ' + avgNoiseDb + ' дБА)';
+          const mdText = '### Отчёт ChipForge Lab v3.2\n' +
+            '- **Результат:** ' + banner.textContent.replace('✓ ', '') + '\n' +
+            '- **Режим питания:** ' + pwrModeStr + '\n' +
+            '- **Пик темп.:** CPU ' + peakCpuT + '°C | GPU ' + (temps.hasGpu ? (peakGpuT + '°C') : 'N/A') + ' | VRAM ' + peakVramT + '°C | VRM ' + peakVrmT + '°C\n' +
+            '- **Шум СО:** пик ' + peakNoiseDb + ' дБА (средн. ' + avgNoiseDb + ' дБА)\n' +
+            '- **Вердикт:** ' + adviceTxt.replace('💡 ', '');
   if (navigator.clipboard) navigator.clipboard.writeText(mdText);
   mdBtn.textContent = '✓ Скопировано в буфер обмена!';
   setTimeout(() => { mdBtn.textContent = '📋 Скопировать отчёт в Markdown'; }, 2000);
 };
-reportBox.append(gridRep, tipLine, mdBtn);
+const adviceBox = el('div', '');
+adviceBox.style.cssText = 'margin-top:6px;padding:6px 8px;background:#0f172a;border-left:3px solid #38bdf8;border-radius:4px;font-size:11px;color:#e0f2fe;';
+adviceBox.textContent = adviceTxt;
+reportBox.append(gridRep, adviceBox, tipLine, mdBtn, jsonBtn, histBox);
 }
 }, 200);
 }
@@ -662,10 +763,10 @@ render();
         const cap = state.fpsCap || 0;
         const rawFps = Math.round(rafFrames / dt);
         const shownFps = cap > 0 ? Math.min(cap, rawFps) : rawFps;
-
         const didRender = (window._renderFrameCount || 0) > 0;
         const rMs = didRender ? (window._lastRenderMs || 0.4) : 0.15;
         window._renderFrameCount = 0;
+
         const pMs = window._lastPhysMs || 0.8;
         const frameBudgetMs = cap > 0 ? (1000 / cap) : 16.6;
         const cpuPct = Math.min(100, Math.max(1, Math.round(((rMs + pMs) / frameBudgetMs) * 100)));
@@ -724,60 +825,152 @@ render();
     requestAnimationFrame(countRaf);
 
   /* === КНОПКА НАСТРОЕК И МИНИ-ГАЙДА ПО ГОРЯЧИМ КЛАВИШАМ В ШАПКЕ === */
+  /* === ОКНО НАСТРОЕК: ГОРЯЧИЕ КЛАВИШИ, МИНИ-ГАЙД И ПЕРСОНАЛИЗАЦИЯ ТЕМ (v3.2) === */
   (function initHelpAndSettingsModal() {
+    const DEFAULT_THEME = {
+      accent: '#38bdf8',
+      border: '#334155',
+      panelBg: '#0f172a',
+      boardBg: '#070b12',
+      text: '#e2e8f0',
+      btnBg: '#1e293b'
+    };
+
+    const THEME_PRESETS = {
+      default:   { name: 'Стандарт (Cyan Dark)',      ...DEFAULT_THEME },
+      cyberpunk: { name: 'Киберпанк (Неон-Фиолет)',   accent: '#c084fc', border: '#581c87', panelBg: '#13091f', boardBg: '#090412', text: '#f3e8ff', btnBg: '#24113a' },
+      emerald:   { name: 'Изумруд (Зелёная лаб.)',    accent: '#34d399', border: '#065f46', panelBg: '#071915', boardBg: '#040d0b', text: '#ecfdf5', btnBg: '#0d2e26' },
+      amber:     { name: 'Янтарь / ROG (Тёплый)',     accent: '#fbbf24', border: '#78350f', panelBg: '#18100a', boardBg: '#0c0805', text: '#fef3c7', btnBg: '#291b12' }
+    };
+
+    let curTheme = Object.assign({}, DEFAULT_THEME);
+    try {
+      const saved = JSON.parse(localStorage.getItem('chipforge_ui_theme') || 'null');
+      if (saved && typeof saved === 'object') Object.assign(curTheme, saved);
+    } catch (_) {}
+
+    function applyUiTheme(th) {
+      curTheme = Object.assign({}, DEFAULT_THEME, th);
+      try { localStorage.setItem('chipforge_ui_theme', JSON.stringify(curTheme)); } catch (_) {}
+
+      let st = document.getElementById('chipforgeCustomTheme');
+      if (!st) {
+        st = document.createElement('style');
+        st.id = 'chipforgeCustomTheme';
+        document.head.appendChild(st);
+      }
+      st.textContent = `
+        :root {
+          --bg: ${curTheme.boardBg} !important;
+          --panel: ${curTheme.panelBg} !important;
+          --border: ${curTheme.border} !important;
+          --accent: ${curTheme.accent} !important;
+          --text: ${curTheme.text} !important;
+        }
+        body { background: ${curTheme.boardBg} !important; color: ${curTheme.text} !important; }
+        .topbar, header, #leftPanel, #rightPanel, #bottomBar {
+          background: ${curTheme.panelBg} !important;
+          border-color: ${curTheme.border} !important;
+          color: ${curTheme.text} !important;
+        }
+        .group, .stat-card, #v31LeftDrawer, #v31RightDrawer, #benchModal > div {
+          background: ${curTheme.panelBg} !important;
+          border-color: ${curTheme.border} !important;
+          color: ${curTheme.text} !important;
+        }
+        .sec-title { color: ${curTheme.accent} !important; border-color: ${curTheme.border} !important; }
+        button, select, input[type="text"] {
+          background: ${curTheme.btnBg};
+          border-color: ${curTheme.border};
+          color: ${curTheme.text};
+        }
+        button.primary, .lvl-btn.active, .pal-btn.selected {
+          border-color: ${curTheme.accent} !important;
+          box-shadow: 0 0 0 1px ${curTheme.accent} !important;
+        }
+        #boardWrap { background: ${curTheme.boardBg} !important; }
+      `;
+    }
+
+    applyUiTheme(curTheme);
+
     const topBar = document.querySelector('.topbar') || document.querySelector('header') || document.body;
     const gearMainBtn = document.createElement('button');
     gearMainBtn.id = 'btnMainSettings';
-    gearMainBtn.textContent = '⚙ Гайд / Клавиши';
-    gearMainBtn.title = 'Настройки симулятора и справочник горячих клавиш (F1)';
-    gearMainBtn.style.cssText = 'margin-left:6px;background:#1e293b;border:1px solid #475569;color:#f8fafc;padding:4px 10px;border-radius:6px;cursor:pointer;font-size:12px;font-weight:600;';
-    topBar.appendChild(gearMainBtn);
+    gearMainBtn.textContent = '⚙ Настройки';
+    gearMainBtn.title = 'Настройки оформления, горячие клавиши и мини-гайд (F1 / ?)';
+    gearMainBtn.style.cssText = 'margin-left:6px;padding:4px 10px;border-radius:6px;cursor:pointer;font-size:12px;font-weight:600;';
+
+    const undoBtn = document.createElement('button');
+    undoBtn.textContent = '↶';
+    undoBtn.title = 'Отменить действие (Ctrl + Z)';
+    undoBtn.style.cssText = 'margin-left:6px;padding:4px 8px;border-radius:6px;cursor:pointer;font-size:13px;font-weight:700;';
+    undoBtn.onclick = () => { if (typeof undoState === 'function') undoState(); };
+
+    const redoBtn = document.createElement('button');
+    redoBtn.textContent = '↷';
+    redoBtn.title = 'Повторить действие (Ctrl + X)';
+    redoBtn.style.cssText = 'margin-left:4px;padding:4px 8px;border-radius:6px;cursor:pointer;font-size:13px;font-weight:700;';
+    redoBtn.onclick = () => { if (typeof redoState === 'function') redoState(); };
+
+    topBar.append(undoBtn, redoBtn, gearMainBtn);
 
     const backdrop = document.createElement('div');
     backdrop.style.cssText = 'display:none;position:fixed;inset:0;background:rgba(2,6,23,0.78);z-index:10000;align-items:center;justify-content:center;backdrop-filter:blur(4px);';
 
     const box = document.createElement('div');
-    box.style.cssText = 'width:540px;max-width:94vw;background:#0f172a;border:1px solid #334155;border-radius:10px;padding:16px;color:#e2e8f0;box-shadow:0 20px 50px rgba(0,0,0,0.85);font-size:12px;';
+    box.style.cssText = 'width:560px;max-width:94vw;background:#0f172a;border:1px solid #334155;border-radius:10px;padding:16px;color:#e2e8f0;box-shadow:0 20px 50px rgba(0,0,0,0.85);font-size:12px;';
 
     const hdr = document.createElement('div');
     hdr.style.cssText = 'display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #1e293b;padding-bottom:8px;margin-bottom:10px;';
     const hTitle = document.createElement('b');
-    hTitle.textContent = '⚙ Настройки и справочник управления (ChipForge Lab)';
+    hTitle.textContent = '⚙ Настройки и справочник (ChipForge Lab)';
     hTitle.style.cssText = 'font-size:14px;color:#38bdf8;';
     const closeBtn = document.createElement('button');
     closeBtn.textContent = '✕';
-    closeBtn.style.cssText = 'background:#1e293b;border:1px solid #475569;color:#fff;border-radius:5px;padding:2px 8px;cursor:pointer;';
+    closeBtn.style.cssText = 'border-radius:5px;padding:2px 8px;cursor:pointer;';
     hdr.append(hTitle, closeBtn);
 
-    // Вкладки внутри окна: [Горячие клавиши] и [Краткий гайд]
+    // 3 вкладки: [Горячие клавиши] | [Мини-гайд] | [Персонализация]
     const tabsRow = document.createElement('div');
     tabsRow.style.cssText = 'display:flex;gap:6px;margin-bottom:10px;';
     const tabKeys = document.createElement('button');
-    tabKeys.textContent = '⌨ Комбинации клавиш';
+    tabKeys.textContent = '⌨ Клавиши';
     const tabGuide = document.createElement('button');
-    tabGuide.textContent = '📖 Мини-гайд по уровням';
-    [tabKeys, tabGuide].forEach(b => {
-      b.style.cssText = 'flex:1;padding:6px;border-radius:6px;border:1px solid #334155;background:#1e293b;color:#cbd5e1;cursor:pointer;font-weight:700;font-size:12px;';
+    tabGuide.textContent = '📖 Мини-гайд';
+    const tabTheme = document.createElement('button');
+    tabTheme.textContent = '🎨 Персонализация';
+    [tabKeys, tabGuide, tabTheme].forEach(b => {
+      b.style.cssText = 'flex:1;padding:6px;border-radius:6px;border:1px solid #334155;cursor:pointer;font-weight:700;font-size:12px;';
     });
-    tabsRow.append(tabKeys, tabGuide);
+    tabsRow.append(tabKeys, tabGuide, tabTheme);
 
     const contentArea = document.createElement('div');
-    contentArea.style.cssText = 'max-height:340px;overflow-y:auto;line-height:1.45;';
+    contentArea.style.cssText = 'max-height:360px;overflow-y:auto;line-height:1.45;';
+
+    const setActiveTab = (activeBtn) => {
+      [tabKeys, tabGuide, tabTheme].forEach(b => {
+        b.style.background = (b === activeBtn) ? '#0284c7' : '#1e293b';
+        b.style.color = (b === activeBtn) ? '#fff' : '#cbd5e1';
+      });
+    };
 
     const renderKeysTab = () => {
-      tabKeys.style.background = '#0284c7'; tabKeys.style.color = '#fff';
-      tabGuide.style.background = '#1e293b'; tabGuide.style.color = '#cbd5e1';
+      setActiveTab(tabKeys);
       const rows = [
         ['Tab (на Уровне 0)', 'Быстрое переключение: Редактор формы платы ↔ Расстановка деталей'],
         ['R', 'Поворот выбранного блока, слота M.2 (0/90/180/270°), планки или сопла кулера'],
         ['Ctrl + D', 'Дублировать выбранный блок, чиплет, модуль памяти или элемент СО'],
-        ['Ctrl + Колёсико мыши', 'Плавное масштабирование (Зум) рабочей доски на любом уровне'],
+        ['Ctrl + Z / Ctrl + X', 'Отменить действие (Undo) и вернуть шаг вперёд (Redo)'],
+        ['[ / ] / Esc', 'Свернуть/развернуть левую и правую шторки параметров или закрыть их'],
+        ['Ctrl + Колёсико мыши', 'Плавное масштабирование (Зум) от центра рабочей доски на любом уровне'],
+        ['Shift + Колёсико мыши', 'Горизонтальная прокрутка (влево / вправо) большой платы или кристалла'],
         ['ЛКМ (зажать и тянуть)', 'Перемещение блоков, чиплетов, углов полигона платы и узлов трубок'],
-        ['ПКМ по элементу / точке', 'Удалить блок, модуль, узел или сбросить элемент'],
+        ['ПКМ по элементу / точке', 'Удалить блок, модуль, трассу, узел или сбросить элемент'],
         ['ПКМ по грани платы', 'Добавить новую точку изгиба контура платы (в режиме «Форма платы»)'],
         ['Enter / ПКМ (Уровень -1)', 'Завершить прокладку тепловой трубки (Escape — отменить)'],
         ['Shift + ЛКМ по кулеру', 'Повернуть направление выдува турбины / вентилятора на 90°'],
-        ['F1 / F2', 'F1 — открыть этот справочник • F2 — монитор FPS, физики и памяти движка']
+        ['F1 / ? / F2', 'F1 или ? — открыть Настройки • F2 — монитор FPS, физики и памяти движка']
       ];
       contentArea.innerHTML = rows.map(r =>
         '<div style="display:flex;justify-content:space-between;gap:10px;padding:5px 6px;border-bottom:1px solid #1e293b;">' +
@@ -787,38 +980,131 @@ render();
     };
 
     const renderGuideTab = () => {
-      tabGuide.style.background = '#0284c7'; tabGuide.style.color = '#fff';
-      tabKeys.style.background = '#1e293b'; tabKeys.style.color = '#cbd5e1';
+      setActiveTab(tabGuide);
       contentArea.innerHTML =
         '<div style="display:flex;flex-direction:column;gap:8px;color:#cbd5e1;">' +
+        '<div style="background:#0c4a6e;border:1px solid #0284c7;padding:8px;border-radius:6px;"><b style="color:#7dd3fc;">🚀 С чего начать за 60 секунд:</b><br>' +
+        '1) Выберите готовый пресет вверху или поставьте <b>Сокет</b> на плате (Ур. 0).<br>' +
+        '2) Двойным кликом зайдите внутрь кристалла (Ур. 2) и разместите <b>P/E-ядра или GPU</b>.<br>' +
+        '3) На плате (Ур. 0) поставьте <b>фазы питания VRM</b>, <b>память ОЗУ/VRAM</b> и <b>порт БП</b>.<br>' +
+        '4) На Уровне -1 накройте чипы <b>медной пяткой или VC</b>, протяните <b>трубки</b> к <b>радиатору</b> и поставьте <b>кулер</b>.<br>' +
+        '5) Нажмите <b>«Бенчмарк»</b> в шапке или <b>«🌊 Тепловая волна»</b> для проверки охлаждения!</div>' +
         '<div style="background:#1e293b;padding:8px;border-radius:6px;"><b style="color:#38bdf8;">◈ Уровень 2 (Кристалл):</b> Размещайте P/E-ядра, GPU-кластеры, RT, NPU и кэш L3. Двойной клик по чиплету на Уровне 1 открывает его изнутри.</div>' +
         '<div style="background:#1e293b;padding:8px;border-radius:6px;"><b style="color:#34d399;">▣ Уровень 1 (Подложка):</b> Компонуйте чиплеты (EMIB / CoWoS), следите за выходом годных кристаллов (модель Мёрфи) и лимитами PL.</div>' +
-        '<div style="background:#1e293b;padding:8px;border-radius:6px;"><b style="color:#fbbf24;">⊞ Уровень 0 (Плата PCB):</b> Задавайте форму платы точками Безье (Tab), ставьте слоты M.2 и ОЗУ (каналы A+B дают 2-канал), VRM, порты БП и коннектор АКБ.</div>' +
-        '<div style="background:#1e293b;padding:8px;border-radius:6px;"><b style="color:#f472b6;">❄ Уровень -1 (Охлаждение):</b> Накрывайте чипы медными пятками, тяните изогнутые трубки к радиаторам, ставьте кулеры и проверяйте высоту СО по оси Z.</div>' +
-        '</div>';
-    };
+         '<div style="background:#1e293b;padding:8px;border-radius:6px;"><b style="color:#fbbf24;">⊞ Уровень 0 (Плата PCB):</b> Задавайте форму платы точками Безье (Tab), ставьте слоты M.2 и ОЗУ (каналы A+B дают 2-канал), VRM, порты БП и коннектор АКБ.</div>' +
+         '<div style="background:#1e293b;padding:8px;border-radius:6px;"><b style="color:#f472b6;">❄ Уровень -1 (Охлаждение):</b> Накрывайте чипы медными пятками или VC, тяните изогнутые трубки к радиаторам, ставьте кулеры и проверяйте высоту СО по оси Z.</div>' +
+       '</div>';
 
-    tabKeys.onclick = renderKeysTab;
-    tabGuide.onclick = renderGuideTab;
-    renderKeysTab();
+  };
+const renderThemeTab = () => {
+setActiveTab(tabTheme);
+contentArea.replaceChildren();
+const presetsBar = document.createElement('div');
+presetsBar.style.cssText = 'display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:10px;';
+Object.values(THEME_PRESETS).forEach(pr => {
+const pb = document.createElement('button');
+pb.textContent = '🎨 ' + pr.name;
+pb.style.cssText = 'padding:6px 8px;border-radius:6px;cursor:pointer;font-size:11px;font-weight:600;text-align:left;';
+pb.onclick = () => {
+applyUiTheme(pr);
+renderThemeTab();
+};
+presetsBar.appendChild(pb);
+});
+contentArea.appendChild(presetsBar);
+const fields = [
+{ key: 'accent',  label: 'Акцент (кнопки, заголовки, активные рамки)' },
+{ key: 'border',  label: 'Цвет рамок и контуров панелей' },
+{ key: 'panelBg', label: 'Фон панелей, карточек и шторок' },
+{ key: 'btnBg',   label: 'Фон кнопок и полей ввода' },
+{ key: 'boardBg', label: 'Фон рабочей области' },
+{ key: 'text',    label: 'Цвет основного текста' }
+];
+fields.forEach(f => {
+const row = document.createElement('div');
+row.style.cssText = 'display:flex;justify-content:space-between;align-items:center;padding:5px 8px;background:#1e293b;border-radius:6px;margin-bottom:5px;';
+const lbl = document.createElement('span');
+lbl.textContent = f.label;
+const inp = document.createElement('input');
+inp.type = 'color';
+inp.value = curTheme[f.key] || DEFAULT_THEME[f.key];
+inp.style.cssText = 'width:42px;height:24px;border:none;background:transparent;cursor:pointer;';
+inp.oninput = () => {
+curTheme[f.key] = inp.value;
+applyUiTheme(curTheme);
+};
+row.append(lbl, inp);
+contentArea.appendChild(row);
+});
+const ioRow = document.createElement('div');
+ioRow.style.cssText = 'display:flex;gap:6px;margin-top:10px;';
+const expBtn = document.createElement('button');
+expBtn.textContent = '💾 Экспорт темы (JSON)';
+expBtn.style.cssText = 'flex:1;padding:6px;border-radius:6px;cursor:pointer;font-weight:600;';
+expBtn.onclick = () => {
+const blob = new Blob([JSON.stringify({ app: 'ChipForgeTheme', version: '3.2', theme: curTheme }, null, 2)], { type: 'application/json;charset=utf-8' });
+const url = URL.createObjectURL(blob);
+const a = document.createElement('a');
+a.href = url;
+a.download = 'chipforge_theme_' + Date.now() + '.json';
+a.click();
+setTimeout(() => URL.revokeObjectURL(url), 250);
+};
+const fileInp = document.createElement('input');
+fileInp.type = 'file';
+fileInp.accept = '.json,application/json';
+fileInp.style.display = 'none';
+fileInp.onchange = e => {
+const f = e.target.files && e.target.files[0];
+if (!f) return;
+const r = new FileReader();
+r.onload = () => {
+try {
+const parsed = JSON.parse(r.result);
+const loadedTh = parsed.theme || parsed;
+applyUiTheme(loadedTh);
+renderThemeTab();
+if (typeof showToast === 'function') showToast('✓ Тема оформления загружена!');
+} catch (_) {
+alert('Не удалось прочитать JSON-файл темы.');
+}
+};
+r.readAsText(f);
+};
+const impBtn = document.createElement('button');
+impBtn.textContent = '📂 Импорт темы (JSON)';
+impBtn.style.cssText = 'flex:1;padding:6px;border-radius:6px;cursor:pointer;font-weight:600;';
+impBtn.onclick = () => { fileInp.value = ''; fileInp.click(); };
+const rstBtn = document.createElement('button');
+rstBtn.textContent = '↺ Сброс';
+rstBtn.style.cssText = 'padding:6px 10px;border-radius:6px;cursor:pointer;';
+rstBtn.onclick = () => {
+applyUiTheme(DEFAULT_THEME);
+renderThemeTab();
+};
+ioRow.append(expBtn, impBtn, rstBtn, fileInp);
+contentArea.appendChild(ioRow);
+};
+tabKeys.onclick = renderKeysTab;
+tabGuide.onclick = renderGuideTab;
+tabTheme.onclick = renderThemeTab;
+renderKeysTab();
+const toggleModal = (show) => { backdrop.style.display = show ? 'flex' : 'none'; };
+gearMainBtn.onclick = () => toggleModal(true);
+closeBtn.onclick = () => toggleModal(false);
+backdrop.onclick = e => { if (e.target === backdrop) toggleModal(false); };
+window.addEventListener('keydown', e => {
+if (document.activeElement && (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'SELECT' || document.activeElement.tagName === 'TEXTAREA')) return;
+if (e.key === 'F1' || e.key === '?' || e.key === '/') {
+e.preventDefault();
+toggleModal(backdrop.style.display !== 'flex');
+} else if (e.key === 'Escape' && backdrop.style.display === 'flex') {
+toggleModal(false);
+}
+});
+box.append(hdr, tabsRow, contentArea);
+backdrop.appendChild(box);
+document.body.appendChild(backdrop);
+})();
 
-    const toggleModal = (show) => { backdrop.style.display = show ? 'flex' : 'none'; };
-    gearMainBtn.onclick = () => toggleModal(true);
-    closeBtn.onclick = () => toggleModal(false);
-    backdrop.onclick = e => { if (e.target === backdrop) toggleModal(false); };
-
-    window.addEventListener('keydown', e => {
-      if (e.key === 'F1') {
-        e.preventDefault();
-        toggleModal(backdrop.style.display !== 'flex');
-      } else if (e.key === 'Escape' && backdrop.style.display === 'flex') {
-        toggleModal(false);
-      }
-    });
-
-    box.append(hdr, tabsRow, contentArea);
-    backdrop.appendChild(box);
-    document.body.appendChild(backdrop);
-  })();
-
-  })();
+})();

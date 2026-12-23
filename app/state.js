@@ -30,8 +30,10 @@ const INTERCONNECTS = {
 };
 
 const MEM_TYPES = {
-  ddr5:    { name: 'DDR5-6400',    bwPer64: 51.2,  lat: 68, pwr: 3.2, gpuOnly: false },
-  lpddr5x: { name: 'LPDDR5X-8533', bwPer64: 68.2,  lat: 62, pwr: 2.1, gpuOnly: false },
+  ddr4:    { name: 'DDR4-3200 (DIMM/SO-DIMM)',   bwPerCh: 25.6, lat: 62, pwrPerGB: 0.30, busPerChip: 64, gpuOnly: false },
+  ddr5:    { name: 'DDR5-6400 (DIMM/SO-DIMM)',   bwPerCh: 51.2, lat: 68, pwrPerGB: 0.25, busPerChip: 64, gpuOnly: false },
+  lpddr4x: { name: 'LPDDR4X-4266 (Распаяно)',    bwPerCh: 17.1, lat: 70, pwrPerGB: 0.18, busPerChip: 32, gpuOnly: false },
+  lpddr5x: { name: 'LPDDR5X-8533 (Распаяно)',    bwPerCh: 34.1, lat: 74, pwrPerGB: 0.14, busPerChip: 32, gpuOnly: false },
   gddr6:   { name: 'GDDR6 (20Gbps)',bwPer64: 160.0, lat: 76, pwr: 4.2, gpuOnly: true },
   gddr6x:  { name: 'GDDR6X (23Gbps)',bwPer64:184.0, lat: 78, pwr: 5.4, gpuOnly: true },
   gddr7:   { name: 'GDDR7 (32Gbps)',bwPer64: 256.0, lat: 72, pwr: 4.5, gpuOnly: true },
@@ -104,6 +106,17 @@ const BATTERY_DEFS = {
 
 const PIPE_CAP = { 6: 35, 8: 55, 10: 82 };
 const PIPE_CELL_W = { 6: 1.2, 8: 1.6, 10: 2.0 };
+const TERM_TOOLTIPS = {
+  drmos:   'DrMOS — интегральный силовой каскад VRM (драйвер + верхний/нижний ключи) с высоким КПД (~94%).',
+  mosfet:  'MOSFET — дискретный силовой транзистор VRM; дешевле DrMOS, но греется сильнее (КПД ~86%).',
+  tsv:     'TSV (Through-Silicon Via) — вертикальные медные микроканалы сквозь кремний для отвода тепла к крышке.',
+  vc:      'Vapor Chamber (VC) — плоская испарительная камера с двухфазным контуром (~8.5× теплопроводнее меди).',
+  dryout:  'Dry-out — высыхание капиллярного фитиля VC при превышении критической мощности, резко роняет теплоотвод.',
+  ripple:  'Ripple — пульсации напряжения питания; сглаживаются установкой дросселей (1 дроссель на 1 фазу VRM).',
+  vcache:  '3D V-Cache — дополнительный кристалл кэша L3 (+64 МБ), напаянный вертикально поверх ядра.',
+  fpi:     'FPI (Fins Per Inch) — плотность рёбер радиатора на дюйм; выше FPI = больше площадь, но выше шум и сопротивление потоку.',
+  emib:    'EMIB / CoWoS — кремниевые мосты или интерпозер для высокоскоростного соединения чиплетов на одной подложке.'
+};
 
 /* === НАЧАЛЬНОЕ СОСТОЯНИЕ СИМУЛЯТОРА === */
 
@@ -113,7 +126,6 @@ const state = {
   boostEnabled: true,
   heatmapMode: false,
   zoom: 1.0,
-
   vrmType: 'drmos',
   ssdForm: 'm2_2280',
   ssdCapGB: 1024,
@@ -293,12 +305,10 @@ const state = {
   dimSlotRot: 0,      // 0: горизонтально (14×3), 90: вертикально (3×14)
   dimSlotChannel: 'A',
   dimSlots: [],
-
   // Беспроводные модули Wi-Fi / BT
   wifis: [
     { id: 'wf1', x: 3, y: 19, w: 4, h: 6, form: 'm2_2230', gen: 'wifi7' }
   ],
-
   // Слой системы охлаждения (Уровень -1, смещение относительно платы = coolMargin)
   coolMargin: 6,
   coolTool: 'plate', // 'plate' | 'pipe' | 'rad' | 'fan' | 'spreader' | 'duct'
@@ -308,6 +318,34 @@ const state = {
   spreaderZ: 1.5,      // толщина пассивной пластины (мм)
   radZ: 8,             // высота рёбер радиатора (мм)
   fanZ: 8,             // толщина кулера/турбины (мм)
+  // Параметры векторной испарительной камеры (Vapor Chamber, v3.0)
+  vcPolygon: null,     // [{ x, y, curve: 0..1 }] — вершины контура испарительной камеры на Уровне -1
+  vcZ: 3.0,            // толщина камеры по оси Z (мм)
+  vcTim: 'ptm7950',    // термоинтерфейс под чипами
+  vcPad: 'pad12',      // термопрокладка для обвязки VRAM/VRM
+  vcMaxW: 160,         // порог высыхания фитиля dry-out (Вт)
+  vcTiltDeg: 0,        // угол наклона корпуса (0..90 градусов)
+selectedVcVertIdx: -1,
+// Деградация и износ СО (v3.0 — Блок 2)
+wearEnabled: false,      // по умолчанию выключено для обратной совместимости
+wearCycles: 0,           // накопленные термоциклы (>60°C)
+dustPct: 0,              // запылённость радиаторов (0..100%)
+vcDryOutLocked: false,   // необратимое повреждение фитиля VC после dry-out
+_wasAbove60: false,      // внутренний триггер перехода через 60°C
+// Онбординг и навигация (v3.1 — Блоки 1 и 5)
+noviceMode: false,       // true = скрывать продвинутые параметры (FPI, наклон VC, L1/L2)
+wizardActive: false,     // пошаговый мастер сборки с нуля
+lastActionHint: '',      // подсказка в sub-bar («Что мешает действию»)
+benchEverRun: false,     // пройден ли хоть один бенчмарк (для 6-го шага Мастера сборки)
+// Состояние выдвижных шторок параметров и инспектора (v3.1 — Блок 9)
+leftDrawerCollapsed: false,
+leftDrawerClosed: false,
+rightDrawerCollapsed: false,
+rightDrawerClosed: false,
+// Ручная логическая проводка на Уровне 0 (v3.0 — Блок 4)
+manualWiringStrict: false, // false = авто-fallback до ближайшего сокета; true = без линии элемент обесточен
+wiringStartItem: null,     // { kind: 'vrm'|'ram'|'dimslot'|'m2slot'|'wifi'|'port', id }
+pcbLinks: [],              // [{ id, kind, fromId, toSocketId }]
 
   plateW: 10, plateH: 10, plateTim: 'ptm7950',
   pipeDia: 8, activePipePts: [],
@@ -378,25 +416,29 @@ state.selectedChipletId = c.id;
 }
 return c;
 }
-function addSlider(parent, label, min, max, step, val, onChange) {
-const wrap = el('div', 'slider-wrap');
-const hdr = el('div', 'slider-hdr');
-const valTag = el('b', '', String(val));
-hdr.append(el('span', '', label), valTag);
-const inp = el('input');
-inp.id = inp.name = 'ui_fld_' + (++_fieldUid);
-inp.type = 'range';
-inp.min = min;
-inp.max = max;
-inp.step = step;
-inp.value = val;
-inp.oninput = () => {
-const num = parseFloat(inp.value);
-valTag.textContent = String(num);
-onChange(num);
-};
-wrap.append(hdr, inp);
-parent.append(wrap);
+function addSlider(parent, label, min, max, step, val, onChange, hintFn) {
+  const wrap = el('div', 'slider-wrap');
+  const hdr = el('div', 'slider-hdr');
+  const valTag = el('b', '', String(val));
+  hdr.append(el('span', '', label), valTag);
+  const inp = el('input');
+  inp.id = inp.name = 'ui_fld_' + (++_fieldUid);
+  inp.type = 'range';
+  inp.min = min;
+  inp.max = max;
+  inp.step = step;
+  inp.value = val;
+  const hintTag = hintFn ? el('small', 'muted', hintFn(val)) : null;
+  if (hintTag) hintTag.style.cssText = 'display:block;font-size:10px;color:#38bdf8;margin-top:2px;';
+  inp.oninput = () => {
+    const num = parseFloat(inp.value);
+    valTag.textContent = String(num);
+    if (hintTag && hintFn) hintTag.textContent = hintFn(num);
+    onChange(num);
+  };
+  wrap.append(hdr, inp);
+  if (hintTag) wrap.append(hintTag);
+  parent.append(wrap);
 }
 let _fieldUid = 0;
 function addSelect(parent, label, options, currentVal, onChange) {
@@ -460,6 +502,7 @@ function applyLoadedState(loaded) {
   Object.assign(state, loaded);
   state.chassisZLimitMm = loaded.chassisZLimitMm || 14;
   if (!state.coolDucts) state.coolDucts = Array.of();
+  if (!state.coolVCs) state.coolVCs = Array.of();
   if (!state.coolSpreaders) state.coolSpreaders = Array.of();
   if (!state.coolPlates) state.coolPlates = Array.of();
   if (!state.coolPipes) state.coolPipes = Array.of();
@@ -473,12 +516,21 @@ function applyLoadedState(loaded) {
   state.selectedVertIdx = -1;
   if (!state.pcbHoles) state.pcbHoles = [];
   if (typeof ensurePcbMask === 'function') ensurePcbMask();
-  if (typeof ensurePcbMask === 'function') ensurePcbMask();
-  if (typeof render === 'function') render();
   state.ports = Array.isArray(loaded.ports) ? loaded.ports : Array.of();
   state.m2Slots = Array.isArray(loaded.m2Slots) ? loaded.m2Slots : Array.of();
   state.dimSlots = Array.isArray(loaded.dimSlots) ? loaded.dimSlots : Array.of();
   state.powerMode = loaded.powerMode || 'mains'; state.batConnectors = Array.isArray(loaded.batConnectors) ? loaded.batConnectors : [];
+  state.vcPolygon = Array.isArray(loaded.vcPolygon) ? loaded.vcPolygon : null;
+  state.selectedVcVertIdx = -1;
+  state.wearEnabled = Boolean(loaded.wearEnabled);
+  state.wearCycles = loaded.wearCycles || 0;
+  state.dustPct = loaded.dustPct || 0;
+  state.vcDryOutLocked = Boolean(loaded.vcDryOutLocked);
+  state._wasAbove60 = false;
+  state.manualWiringStrict = Boolean(loaded.manualWiringStrict);
+  state.wiringStartItem = null;
+  state.pcbLinks = Array.isArray(loaded.pcbLinks) ? loaded.pcbLinks : [];
+  if (typeof render === 'function') render();
 }
 
 function importProjectJson(file) {
@@ -512,20 +564,6 @@ function isPcbRectValid(x, y, w, h) {
     }
   }
   return true;
-}
-
-function paintPcbShape(cx, cy, val) {
-  ensurePcbMask();
-  const r = Math.floor((state.pcbBrush || 2) / 2);
-  const startX = Math.max(0, cx - r);
-  const endX = Math.min(state.pcbW - 1, cx + (state.pcbBrush - 1 - r));
-  const startY = Math.max(0, cy - r);
-  const endY = Math.min(state.pcbH - 1, cy + (state.pcbBrush - 1 - r));
-  for (let y = startY; y <= endY; y++) {
-    for (let x = startX; x <= endX; x++) {
-      state.pcbMask[y][x] = val;
-    }
-  }
 }
 /* === УНИВЕРСАЛЬНОЕ ДУБЛИРОВАНИЕ ВЫБРАННОГО ЭЛЕМЕНТА (CTRL + D) === */
 
@@ -683,16 +721,6 @@ function duplicateSelected() {
   }
 }
 /* === ВСТРОЕННЫЕ ПРЕСЕТЫ ЭТАЛОННЫХ СБОРОК === */
-
-const INITIAL_SNAPSHOT = JSON.stringify({
-  pcbW: 36, pcbH: 28, pcbMask: null,
-  sysRamType: 'lpddr5x', vramType: 'gddr7',
-  sockets: state.sockets, ramChips: state.ramChips,
-  vrmBlocks: state.vrmBlocks, chokes: state.chokes, ssds: state.ssds, wifis: state.wifis,
-  coolMargin: 6, coolPlates: state.coolPlates, coolSpreaders: state.coolSpreaders,
-  coolPipes: state.coolPipes, coolRads: state.coolRads, coolFans: state.coolFans, coolDucts: Array.of()
-});
-
 function loadPreset(key) {
   if (!key) return;
   if (key === 'laptop_gaming') {
@@ -880,7 +908,7 @@ function loadPreset(key) {
     applyLoadedState(fe);
   }
 }
-/* === СРАВНЕНИЕ A/B (ФИКСАЦИЯ ЭТАЛОНА И ДЕЛЬТА МЕТРИК) === */
+/* === СРАВНЕНИЕ A/B (ФИКСАЦИЯ ЭТАЛОНА, ЦВЕТНЫЕ ДЕЛЬТЫ И СПИСОК ИЗМЕНЕНИЙ, v3.1) === */
 function fmtDelta(cur, base, unit) {
   if (base === undefined || base === null) return '';
   const diff = +(cur - base).toFixed(1);
@@ -894,6 +922,7 @@ function toggleAbBaseline() {
     state.abBaseline = null;
   } else {
     const sim = simulate();
+    const s0 = getActiveSocket();
     state.abBaseline = {
       totalPwr: sim.totalPwr,
       effCoolW: sim.coolingPerf.effectiveCoolingW,
@@ -903,22 +932,55 @@ function toggleAbBaseline() {
       totalNoiseDb: sim.totalNoiseDb || 0,
       peakBW: sim.peakBW,
       hitRate: sim.hitRate,
-      totalArea: sim.totalArea
+      totalArea: sim.totalArea,
+      // Снимок конфигурации для списка «Что изменилось между A и B»
+      radsCnt: (state.coolRads || []).length,
+      pipesCnt: (state.coolPipes || []).length,
+      fansCnt: (state.coolFans || []).length,
+      hasVC: Boolean(sim.coolingPerf && sim.coolingPerf.hasVC),
+      sockPL: s0 ? s0.sockPowerLimit : 0,
+      powerMode: state.powerMode || 'mains'
     };
   }
   render();
 }
 
+function getAbDiffSummary() {
+  const b = state.abBaseline;
+  if (!b) return '';
+  const changes = [];
+  const rDiff = (state.coolRads || []).length - (b.radsCnt || 0);
+  if (rDiff !== 0) changes.push((rDiff > 0 ? '+' : '') + rDiff + ' рад.');
+  const pDiff = (state.coolPipes || []).length - (b.pipesCnt || 0);
+  if (pDiff !== 0) changes.push((pDiff > 0 ? '+' : '') + pDiff + ' труб.');
+  const fDiff = (state.coolFans || []).length - (b.fansCnt || 0);
+  if (fDiff !== 0) changes.push((fDiff > 0 ? '+' : '') + fDiff + ' кул.');
+  const hasVcNow = Boolean(state.vcPolygon && state.vcPolygon.length >= 3);
+  if (hasVcNow !== b.hasVC) changes.push(hasVcNow ? '+VC камера' : '−VC камера');
+  const s0 = getActiveSocket();
+  if (s0 && b.sockPL && s0.sockPowerLimit !== b.sockPL) {
+    changes.push('PL ' + b.sockPL + '→' + s0.sockPowerLimit + 'Вт');
+  }
+  if ((state.powerMode || 'mains') !== b.powerMode) {
+    changes.push('Питание: ' + (state.powerMode === 'battery' ? 'Батарея' : state.powerMode === 'hybrid' ? 'Гибрид' : 'Сеть'));
+  }
+  return changes.length ? ('Изменено: ' + changes.join(', ')) : 'Конфигурация без изменений';
+}
+
+
 /* === ВЕКТОРНЫЙ КОНТУР ПЛАТЫ (POLYGON + КРИВЫЕ БЕЗЬЕ) === */
-function ensurePcbPolygon() {
+function ensurePcbPolygon(skipSync) {
   if (!state.pcbPolygon || state.pcbPolygon.length < 3) {
+    const maxX = Math.max(10, (state.pcbW || 36) - 2);
+    const maxY = Math.max(10, (state.pcbH || 28) - 2);
     state.pcbPolygon = [
       { x: 2, y: 2, curve: 0 },
-      { x: 38, y: 2, curve: 0 },
-      { x: 38, y: 30, curve: 0 },
-      { x: 2, y: 30, curve: 0 }
+      { x: maxX, y: 2, curve: 0 },
+      { x: maxX, y: maxY, curve: 0 },
+      { x: 2, y: maxY, curve: 0 }
     ];
-    syncPolygonToMask();
+    const hasExistingMask = Array.isArray(state.pcbMask) && state.pcbMask.length === state.pcbH;
+    if (!skipSync && !hasExistingMask) syncPolygonToMask();
   }
 }
 
@@ -964,7 +1026,7 @@ function pointInPoly(px, py, pts) {
 }
 
 function syncPolygonToMask() {
-  ensurePcbPolygon();
+  ensurePcbPolygon(true);
   const smoothPts = samplePolygonPoints(state.pcbPolygon);
   state.pcbMask = Array.from({ length: state.pcbH }, () => Array(state.pcbW).fill(0));
   const holes = state.pcbHoles || [];
@@ -1091,4 +1153,100 @@ function getDimSlotBox(slot) {
   const w = (slot.rot || 0) === 90 ? fDef.h : fDef.w;
   const h = (slot.rot || 0) === 90 ? fDef.w : fDef.h;
   return { x: slot.x, y: slot.y, w, h };
+}
+/* === СТЕК ОТМЕНЫ И ВОЗВРАТА ДЕЙСТВИЙ (UNDO / REDO, 20 ШАГОВ, v3.0) === */
+
+const _undoStack = [];
+const _redoStack = [];
+const MAX_HISTORY_STEPS = 20;
+let _lastSnapJson = '';
+let _isRestoringHistory = false;
+
+function captureHistorySnapshot() {
+  if (_isRestoringHistory) return;
+  try {
+  const clean = Object.assign({}, state);
+  delete clean.activePipePts;
+  delete clean.abBaseline;
+  delete clean._wasAbove60;
+  delete clean._lastCycleTs;
+  delete clean.lastMaxTemp;
+  delete clean.wiringStartItem;
+  clean.coolFans = (state.coolFans || []).map(f => {
+    const c = Object.assign({}, f);
+    delete c.liveRpmPct;
+    return c;
+  });
+  const snap = JSON.stringify(clean);
+    if (snap === _lastSnapJson) return;
+    if (_lastSnapJson) {
+      _undoStack.push(_lastSnapJson);
+      if (_undoStack.length > MAX_HISTORY_STEPS) _undoStack.shift();
+      _redoStack.length = 0;
+    }
+    _lastSnapJson = snap;
+  } catch (_) {}
+}
+
+function undoState() {
+  if (_undoStack.length === 0) {
+    if (typeof showToast === 'function') showToast('Нечего отменять');
+    return;
+  }
+  _isRestoringHistory = true;
+  try {
+    const prev = _undoStack.pop();
+    if (_lastSnapJson) _redoStack.push(_lastSnapJson);
+    _lastSnapJson = prev;
+    applyLoadedState(JSON.parse(prev));
+    if (typeof showToast === 'function') showToast('↶ Отменено (осталось шагов: ' + _undoStack.length + ')');
+  } finally {
+    requestAnimationFrame(() => { _isRestoringHistory = false; });
+  }
+}
+
+function redoState() {
+  if (_redoStack.length === 0) {
+    if (typeof showToast === 'function') showToast('Нечего повторять');
+    return;
+  }
+  _isRestoringHistory = true;
+  try {
+    const next = _redoStack.pop();
+    if (_lastSnapJson) _undoStack.push(_lastSnapJson);
+    _lastSnapJson = next;
+    applyLoadedState(JSON.parse(next));
+    if (typeof showToast === 'function') showToast('↷ Возвращено вперёд');
+  } finally {
+    requestAnimationFrame(() => { _isRestoringHistory = false; });
+  }
+}
+
+/* === ВЕКТОРНАЯ ИСПАРИТЕЛЬНАЯ КАМЕРА (VAPOR CHAMBER POLYGON, v3.0) === */
+
+function createDefaultVcPolygon() {
+  const cz = getCoolZoneBounds();
+  const cx = Math.round(cz.gridW / 2);
+  const cy = Math.round(cz.gridH / 2);
+  state.vcPolygon = [
+    { x: Math.max(2, cx - 10), y: Math.max(2, cy - 6), curve: 0 },
+    { x: Math.min(cz.gridW - 2, cx + 10), y: Math.max(2, cy - 6), curve: 0 },
+    { x: Math.min(cz.gridW - 2, cx + 10), y: Math.min(cz.gridH - 2, cy + 6), curve: 0 },
+    { x: Math.max(2, cx - 10), y: Math.min(cz.gridH - 2, cy + 6), curve: 0 }
+  ];
+  state.selectedVcVertIdx = -1;
+}
+
+function getVcRasterMask(gridW, gridH) {
+  if (!state.vcPolygon || state.vcPolygon.length < 3) return null;
+  const smoothPts = samplePolygonPoints(state.vcPolygon);
+  let areaCells = 0;
+  const mask = Array.from({ length: gridH }, (_, y) =>
+    Array.from({ length: gridW }, (_, x) => {
+      const inside = pointInPoly(x + 0.5, y + 0.5, smoothPts) ? 1 : 0;
+      if (inside) areaCells++;
+      return inside;
+    })
+  );
+  return { mask, areaCells };
 }
