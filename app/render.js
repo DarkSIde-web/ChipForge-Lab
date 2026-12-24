@@ -392,18 +392,17 @@ const addPcbTool = (key, title, sub) => {
         render();
       };
 
-      const resetPolyBtn = el('button', '', 'Сбросить контур в прямоугольник');
-      resetPolyBtn.onclick = () => {
-        state.pcbPolygon = null;
-        state.selectedVertIdx = -1;
-        ensurePcbPolygon();
-        render();
-      };
-const addHoleBtn = el('button', '', '⭕ Добавить круглый вырез');
+    const resetPolyBtn = el('button', '', 'Сбросить контур в прямоугольник');
+    resetPolyBtn.onclick = () => {
+      state.pcbPolygon = null;
+      state.selectedVertIdx = -1;
+      ensurePcbPolygon(true);
+      syncPolygonToMask();
+      render();
+    };
+const addHoleBtn = el('button', state.placingPcbHole ? 'primary' : '', state.placingPcbHole ? '🎯 Кликните по плате для выреза...' : '⭕ Добавить круглый вырез');
 addHoleBtn.onclick = () => {
-  state.pcbHoles = state.pcbHoles || [];
-  state.pcbHoles.push({ id: 'h' + Date.now(), x: Math.round(state.pcbW / 2), y: Math.round(state.pcbH / 2), r: 3 });
-  syncPolygonToMask();
+  state.placingPcbHole = !state.placingPcbHole;
   render();
 };
 gPoly.append(addHoleBtn);
@@ -1570,6 +1569,15 @@ box.oncontextmenu = e => {
         pctx.strokeStyle = isEdit ? '#f43f5e' : '#10b981';
         pctx.lineWidth = 2;
         pctx.stroke();
+        if (isEdit) {
+      pctx.beginPath();
+      pctx.arc(h.x * step, h.y * step, 5, 0, Math.PI * 2);
+      pctx.fillStyle = '#f43f5e';
+      pctx.fill();
+      pctx.strokeStyle = '#ffffff';
+      pctx.lineWidth = 1.5;
+      pctx.stroke();
+      }
       });
 
       if (isEdit) {
@@ -1621,8 +1629,42 @@ box.oncontextmenu = e => {
         const zoom = state.zoom || 1;
         const gx = ((e.clientX - rect.left) / zoom) / step;
         const gy = ((e.clientY - rect.top) / zoom) / step;
-        const hit = state.pcbPolygon.findIndex(pt => Math.hypot(pt.x - gx, pt.y - gy) < 1.3);
-        if (hit === -1) return;
+if (state.placingPcbHole) {
+  state.pcbHoles = state.pcbHoles || [];
+  state.pcbHoles.push({
+    id: 'h' + Date.now(),
+    x: Math.round(gx * 2) / 2,
+    y: Math.round(gy * 2) / 2,
+    r: 3
+  });
+  state.placingPcbHole = false;
+  syncPolygonToMask();
+  render();
+  return;
+}
+
+const hitHole = (state.pcbHoles || []).findIndex(h => Math.hypot(h.x - gx, h.y - gy) < Math.max(1.5, h.r * 0.6));
+if (hitHole !== -1) {
+  const holeObj = state.pcbHoles[hitHole];
+  const onMoveH = mv => {
+    holeObj.x = Math.max(0, Math.min(state.pcbW, Math.round((((mv.clientX - rect.left) / zoom) / step) * 2) / 2));
+    holeObj.y = Math.max(0, Math.min(state.pcbH, Math.round((((mv.clientY - rect.top) / zoom) / step) * 2) / 2));
+    redrawPolyCanvas();
+  };
+  const onUpH = () => {
+    window.removeEventListener('mousemove', onMoveH);
+    window.removeEventListener('mouseup', onUpH);
+    syncPolygonToMask();
+    render();
+  };
+  window.addEventListener('mousemove', onMoveH);
+  window.addEventListener('mouseup', onUpH);
+  return;
+}
+
+const hit = state.pcbPolygon.findIndex(pt => Math.hypot(pt.x - gx, pt.y - gy) < 1.3);
+if (hit === -1) return;
+
 
         state.selectedVertIdx = hit;
         const cxMirror = getPolyCenterX();
@@ -1669,6 +1711,13 @@ box.oncontextmenu = e => {
           }
           return;
         }
+      const hitHoleR = (state.pcbHoles || []).findIndex(h => Math.hypot(h.x - gx, h.y - gy) < Math.max(1.5, h.r));
+        if (hitHoleR !== -1) {
+          state.pcbHoles.splice(hitHoleR, 1);
+          syncPolygonToMask();
+        render();
+        return;
+      }
 
         const n = state.pcbPolygon.length;
         let bestEdge = -1, bestDist = 1.4;
@@ -2040,7 +2089,7 @@ box.style.cssText = 'position:absolute;left:' + (6 + sp.x * step) + 'px;top:' + 
 if (blockInPipe()) box.style.pointerEvents = 'none';
 box.textContent = (isCu ? 'Медь ' : 'Алюм. ') + sp.w + '×' + sp.h + ' • ' + padShort;
 if (state.selectedCoolItem && state.selectedCoolItem.kind === 'spreader' && state.selectedCoolItem.id === sp.id) box.style.outline = '2px solid #fff';
-box.onclick = e => { e.stopPropagation(); state.selectedCoolItem = { kind: 'spreader', id: sp.id }; render(); };
+box.onclick = e => { e.stopPropagation(); state.selectedCoolItem = { kind: 'spreader', id: sp.id }; state.rightDrawerClosed = false; render(); };
 box.oncontextmenu = e => { e.preventDefault(); state.coolSpreaders = state.coolSpreaders.filter(i => i.id !== sp.id); render(); };
 makeDraggable(box, sp, sp.w, sp.h, gridW, gridH, step, () => true, (nx, ny) => { sp.x = nx; sp.y = ny; });
 board.append(box);
@@ -2161,7 +2210,7 @@ box.style.cssText = 'position:absolute;left:' + (6 + pl.x * step) + 'px;top:' + 
 if (blockInPipe()) box.style.pointerEvents = 'none';
 box.textContent = 'Медь ' + pl.w + '×' + pl.h + ' (' + pl.tim.toUpperCase() + ')';
 if (state.selectedCoolItem && state.selectedCoolItem.kind === 'plate' && state.selectedCoolItem.id === pl.id) box.style.outline = '2px solid #fff';
-box.onclick = e => { e.stopPropagation(); state.selectedCoolItem = { kind: 'plate', id: pl.id }; render(); };
+box.onclick = e => { e.stopPropagation(); state.selectedCoolItem = { kind: 'plate', id: pl.id }; state.rightDrawerClosed = false; render(); };
 box.oncontextmenu = e => { e.preventDefault(); state.coolPlates = state.coolPlates.filter(i => i.id !== pl.id); render(); };
 makeDraggable(box, pl, pl.w, pl.h, gridW, gridH, step, () => true, (nx, ny) => { pl.x = nx; pl.y = ny; });
 board.append(box);
@@ -2182,7 +2231,7 @@ const sm = el('small', '', state.heatmapMode ? (rData.t + '°C') : ('~' + (rOut 
 if (!state.heatmapMode) sm.style.color = fillPct < 60 ? '#fca5a5' : '#86efac';
 box.append(el('span', '', (rad.mat === 'copper' ? 'Медь' : 'Алюм.') + ' ' + rad.fpi + ' FPI'), sm);
 if (state.selectedCoolItem && state.selectedCoolItem.kind === 'rad' && state.selectedCoolItem.id === rad.id) box.style.outline = '2px solid #fff';
-box.onclick = e => { e.stopPropagation(); state.selectedCoolItem = { kind: 'rad', id: rad.id }; render(); };
+box.onclick = e => { e.stopPropagation(); state.selectedCoolItem = { kind: 'rad', id: rad.id }; state.rightDrawerClosed = false; render(); };
 box.oncontextmenu = e => { e.preventDefault(); state.coolRads = state.coolRads.filter(i => i.id !== rad.id); render(); };
 makeDraggable(box, rad, rad.w, rad.h, gridW, gridH, step, () => true, (nx, ny) => { rad.x = nx; rad.y = ny; });
 board.append(box);
@@ -2236,7 +2285,7 @@ const drawPipe = (pts, dia, isDraft, pipeId) => {
     if (!isDraft && pipeId && st) {
       mainPath.style.pointerEvents = 'stroke';
       mainPath.style.cursor = 'pointer';
-      mainPath.onclick = e => { e.stopPropagation(); state.selectedCoolItem = { kind: 'pipe', id: pipeId }; render(); };
+      mainPath.onclick = e => { e.stopPropagation(); state.selectedCoolItem = { kind: 'pipe', id: pipeId }; state.rightDrawerClosed = false; render(); };
       mainPath.oncontextmenu = e => { e.preventDefault(); state.coolPipes = state.coolPipes.filter(p => p.id !== pipeId); render(); };
     }
 
@@ -2289,13 +2338,14 @@ if (state.selectedCoolItem && state.selectedCoolItem.kind === 'fan' && state.sel
 fBox.onclick = e => {
   e.stopPropagation();
   state.selectedCoolItem = { kind: 'fan', id: fan.id };
-if (e.shiftKey) {
-const idx = DIRS.indexOf(fan.dir || 'up');
-fan.dir = DIRS[(idx + 1) % DIRS.length];
-} else {
-fan.rpmPct = fan.rpmPct >= 100 ? 40 : fan.rpmPct + 15;
-}
-render();
+  state.rightDrawerClosed = false;
+  if (e.shiftKey) {
+    const idx = DIRS.indexOf(fan.dir || 'up');
+    fan.dir = DIRS[(idx + 1) % DIRS.length];
+  } else {
+    fan.rpmPct = fan.rpmPct >= 100 ? 40 : fan.rpmPct + 15;
+  }
+  render();
 };
 fBox.oncontextmenu = e => { e.preventDefault(); state.coolFans = state.coolFans.filter(i => i.id !== fan.id); render(); };
 makeDraggable(fBox, fan, fan.w, fan.h, gridW, gridH, step, () => true, (nx, ny) => { fan.x = nx; fan.y = ny; });
@@ -2777,7 +2827,73 @@ function renderRightPanel(sim) {
 
   if (state.level === -1) {
     const perf = sim.coolingPerf;
+    if (state.selectedCoolItem) {
+      const { kind, id } = state.selectedCoolItem;
+      if (kind === 'plate') {
+        const pl = (state.coolPlates || []).find(x => x.id === id);
+        if (pl) {
+          p.append(el('div', 'sec-title', 'Инспектор медной пятки'));
+          const gP = el('div', 'group');
+          addSlider(gP, 'Толщина пятки Z (мм)', 1, 10, 0.5, pl.z || 2.5, v => { pl.z = v; render(); });
+          addSelect(gP, 'Термоинтерфейс:', Object.entries(TIM_DEFS).map(x => ({ v: x[0], t: x[1].name })), pl.tim || 'ptm7950', v => { pl.tim = v; render(); });
+          const delP = el('button', 'danger', 'Удалить медную пятку');
+          delP.onclick = () => { state.coolPlates = state.coolPlates.filter(x => x.id !== id); state.selectedCoolItem = null; render(); };
+          gP.append(delP);
+          p.append(gP);
+        }
+      } else if (kind === 'spreader') {
+        const sp = (state.coolSpreaders || []).find(x => x.id === id);
+        if (sp) {
+          p.append(el('div', 'sec-title', 'Инспектор пластины'));
+          const gS = el('div', 'group');
+          addSlider(gS, 'Толщина Z (мм)', 0.8, 6, 0.2, sp.z || 1.5, v => { sp.z = v; render(); });
+          addSelect(gS, 'Материал:', [{ v: 'alu', t: 'Алюминий' }, { v: 'copper', t: 'Медь (+15%)' }], sp.mat || 'alu', v => { sp.mat = v; render(); });
+          addSelect(gS, 'Прокладка:', Object.entries(PAD_DEFS).map(x => ({ v: x[0], t: x[1].name })), sp.pad || 'pad12', v => { sp.pad = v; render(); });
+          const delS = el('button', 'danger', 'Удалить пластину');
+          delS.onclick = () => { state.coolSpreaders = state.coolSpreaders.filter(x => x.id !== id); state.selectedCoolItem = null; render(); };
+          gS.append(delS);
+          p.append(gS);
+        }
+      } else if (kind === 'rad') {
+        const rad = (state.coolRads || []).find(x => x.id === id);
+        if (rad) {
+          p.append(el('div', 'sec-title', 'Инспектор радиатора'));
+          const gR = el('div', 'group');
+          addSlider(gR, 'Высота рёбер Z (мм)', 4, 65, 1, rad.z || 8, v => { rad.z = v; render(); });
+          addSlider(gR, 'Плотность рёбер (FPI)', 12, 28, 2, rad.fpi || 18, v => { rad.fpi = v; render(); });
+          addSelect(gR, 'Материал рёбер:', [{ v: 'alu', t: 'Алюминий' }, { v: 'copper', t: 'Медь (+22%)' }], rad.mat || 'alu', v => { rad.mat = v; render(); });
+          const delR = el('button', 'danger', 'Удалить радиатор');
+          delR.onclick = () => { state.coolRads = state.coolRads.filter(x => x.id !== id); state.selectedCoolItem = null; render(); };
+          gR.append(delR);
+          p.append(gR);
+        }
+      } else if (kind === 'fan') {
+        const fan = (state.coolFans || []).find(x => x.id === id);
+        if (fan) {
+          p.append(el('div', 'sec-title', 'Инспектор кулера'));
+          const gF = el('div', 'group');
+          addSlider(gF, 'Обороты кулера (%)', 30, 100, 5, fan.rpmPct || 75, v => { fan.rpmPct = v; render(); });
+          addSlider(gF, 'Толщина Z (мм)', 4, 30, 1, fan.z || 8, v => { fan.z = v; render(); });
+          const delF = el('button', 'danger', 'Удалить кулер');
+          delF.onclick = () => { state.coolFans = state.coolFans.filter(x => x.id !== id); state.selectedCoolItem = null; render(); };
+          gF.append(delF);
+          p.append(gF);
+        }
+      } else if (kind === 'pipe') {
+        const hp = (state.coolPipes || []).find(x => x.id === id);
+        if (hp) {
+          p.append(el('div', 'sec-title', 'Инспектор тепловой трубки'));
+          const gHp = el('div', 'group');
+          addSelect(gHp, 'Диаметр трубки:', [{ v: 6, t: '6 мм' }, { v: 8, t: '8 мм' }, { v: 10, t: '10 мм' }], hp.dia || 8, v => { hp.dia = +v; render(); });
+          const delHp = el('button', 'danger', 'Удалить трубку');
+          delHp.onclick = () => { state.coolPipes = state.coolPipes.filter(x => x.id !== id); state.selectedCoolItem = null; render(); };
+          gHp.append(delHp);
+          p.append(gHp);
+        }
+      }
+    }
     p.append(el('div', 'sec-title', 'Телеметрия системы охлаждения'));
+
     const g = el('div', 'group');
     const addR = (k, v, cls) => { const r = el('div', 'row'); r.append(el('span', '', k), el('b', cls || '', v)); g.append(r); };
     const zLimit = state.chassisZLimitMm || 14;

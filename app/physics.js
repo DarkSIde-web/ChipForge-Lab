@@ -967,7 +967,11 @@ coreVrms.forEach(v => {
   });
 
   // 2. Распределяем питание памяти (Mem VRM) по банкам VRAM и ОЗУ
-  const rawRamPwr = +(traceDetails.length * 2.2).toFixed(1);
+const rawRamPwr = +(state.ramChips.reduce((acc, m) => {
+  const mDef = getProp(MEM_TYPES, m.memKey) || MEM_TYPES.ddr5;
+  const gb = m.capGB || 8;
+  return acc + gb * (mDef.pwrPerGB || 0.25);
+}, 0)).toFixed(1);
   const memVrmLinks = pcbLinks.filter(l => l.kind === 'memvrm');
   const hasMemVrm = strictWire ? (memVrms.length > 0 && memVrmLinks.length > 0) : (memVrms.length > 0);
   if (memVrms.length > 0) {
@@ -1422,8 +1426,12 @@ st.pipeHotTemp = st.combinedSource > 0.2
 : 36;
 });
 // Пропускная способность памяти
-let cpuBW = cpuBus > 0 ? Math.round(sysDef.bwPer64 * (cpuBus / 64)) : 0;
-let gpuBW = gpuBus > 0 ? Math.round(vramDef.bwPer64 * (gpuBus / 64)) : 0;
+const cpuChWidth = (sysDef && sysDef.busPerChip) || 64;
+const gpuChWidth = (vramDef && vramDef.busPerChip) || 32;
+const cpuChBw = (sysDef && (sysDef.bwPerCh || sysDef.bwPer64)) || 51.2;
+const gpuChBw = (vramDef && (vramDef.bwPerCh || vramDef.bwPer32)) || 112.0;
+let cpuBW = cpuBus > 0 ? Math.round(cpuChBw * (cpuBus / cpuChWidth)) : 0;
+let gpuBW = gpuBus > 0 ? Math.round(gpuChBw * (gpuBus / gpuChWidth)) : 0;
 const totalBus = cpuBus + gpuBus;
 if (totalPhyBits > 0 && totalBus > totalPhyBits) {
 const phyRatio = Math.max(0.5, totalPhyBits / totalBus);

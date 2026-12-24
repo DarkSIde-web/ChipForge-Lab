@@ -30,14 +30,14 @@ const INTERCONNECTS = {
 };
 
 const MEM_TYPES = {
-  ddr4:    { name: 'DDR4-3200 (DIMM/SO-DIMM)',   bwPerCh: 25.6, lat: 62, pwrPerGB: 0.30, busPerChip: 64, gpuOnly: false },
-  ddr5:    { name: 'DDR5-6400 (DIMM/SO-DIMM)',   bwPerCh: 51.2, lat: 68, pwrPerGB: 0.25, busPerChip: 64, gpuOnly: false },
-  lpddr4x: { name: 'LPDDR4X-4266 (Распаяно)',    bwPerCh: 17.1, lat: 70, pwrPerGB: 0.18, busPerChip: 32, gpuOnly: false },
-  lpddr5x: { name: 'LPDDR5X-8533 (Распаяно)',    bwPerCh: 34.1, lat: 74, pwrPerGB: 0.14, busPerChip: 32, gpuOnly: false },
-  gddr6:   { name: 'GDDR6 (20Gbps)',bwPer64: 160.0, lat: 76, pwr: 4.2, gpuOnly: true },
-  gddr6x:  { name: 'GDDR6X (23Gbps)',bwPer64:184.0, lat: 78, pwr: 5.4, gpuOnly: true },
-  gddr7:   { name: 'GDDR7 (32Gbps)',bwPer64: 256.0, lat: 72, pwr: 4.5, gpuOnly: true },
-  hbm3e:   { name: 'HBM3e Стек',   bwPer64: 64.0,  lat: 55, pwr: 2.8, gpuOnly: true }
+  ddr4:    { name: 'DDR4-3200 (DIMM/SO-DIMM)',   bwPerCh: 25.6,  lat: 62, pwrPerGB: 0.30, busPerChip: 64, gpuOnly: false },
+  ddr5:    { name: 'DDR5-6400 (DIMM/SO-DIMM)',   bwPerCh: 51.2,  lat: 68, pwrPerGB: 0.25, busPerChip: 64, gpuOnly: false },
+  lpddr4x: { name: 'LPDDR4X-4266 (Распаяно)',    bwPerCh: 17.1,  lat: 70, pwrPerGB: 0.18, busPerChip: 32, gpuOnly: false },
+  lpddr5x: { name: 'LPDDR5X-8533 (Распаяно)',    bwPerCh: 34.1,  lat: 74, pwrPerGB: 0.14, busPerChip: 32, gpuOnly: false },
+  gddr6:   { name: 'GDDR6 (20 Гбит/с, VRAM)',    bwPerCh: 80.0,  lat: 85, pwrPerGB: 1.85, busPerChip: 32, gpuOnly: true },
+  gddr6x:  { name: 'GDDR6X (23 Гбит/с, VRAM)',   bwPerCh: 92.0,  lat: 88, pwrPerGB: 2.25, busPerChip: 32, gpuOnly: true },
+  gddr7:   { name: 'GDDR7 (32 Гбит/с, VRAM)',    bwPerCh: 128.0, lat: 82, pwrPerGB: 1.65, busPerChip: 32, gpuOnly: true },
+  hbm3e:   { name: 'HBM3e (Стек 1024-bit, VRAM)', bwPerCh: 64.0,  lat: 76, pwrPerGB: 1.15, busPerChip: 64, gpuOnly: true }
 };
 
 const RAM_FORMS = {
@@ -502,7 +502,6 @@ function applyLoadedState(loaded) {
   Object.assign(state, loaded);
   state.chassisZLimitMm = loaded.chassisZLimitMm || 14;
   if (!state.coolDucts) state.coolDucts = Array.of();
-  if (!state.coolVCs) state.coolVCs = Array.of();
   if (!state.coolSpreaders) state.coolSpreaders = Array.of();
   if (!state.coolPlates) state.coolPlates = Array.of();
   if (!state.coolPipes) state.coolPipes = Array.of();
@@ -834,12 +833,20 @@ function loadPreset(key) {
       ],
       coolDucts: []
     };
-    // Формируем точную вырезанную форму трапеции платы 78x38
-    gamingLap.pcbMask = Array.from({ length: 38 }, (_, y) => {
-      const inset = y >= 14 ? 0 : Math.max(0, 14 - y);
-      return Array.from({ length: 78 }, (_, x) => (x >= inset && x < 78 - inset) ? 1 : 0);
-    });
-    applyLoadedState(gamingLap);
+  // Формируем точную вырезанную форму трапеции платы 78x38 и её векторный полигон
+  gamingLap.pcbMask = Array.from({ length: 38 }, (_, y) => {
+    const inset = y >= 14 ? 0 : Math.max(0, 14 - y);
+    return Array.from({ length: 78 }, (_, x) => (x >= inset && x < 78 - inset) ? 1 : 0);
+  });
+  gamingLap.pcbPolygon = [
+    { x: 14, y: 0, curve: 0 },
+    { x: 64, y: 0, curve: 0 },
+    { x: 78, y: 14, curve: 0 },
+    { x: 78, y: 38, curve: 0 },
+    { x: 0, y: 38, curve: 0 },
+    { x: 0, y: 14, curve: 0 }
+  ];
+  applyLoadedState(gamingLap);
     return;
   }
 
@@ -850,8 +857,15 @@ function loadPreset(key) {
         return x >= (44 - cut) ? 0 : 1;
       })
     );
-    const fe = {
-      pcbW: 44, pcbH: 24, pcbMask: mask,
+  const fe = {
+    pcbW: 44, pcbH: 24, pcbMask: mask,
+    pcbPolygon: [
+      { x: 0, y: 0, curve: 0 },
+      { x: 32, y: 0, curve: 0 },
+      { x: 40, y: 12, curve: 0 },
+      { x: 32, y: 24, curve: 0 },
+      { x: 0, y: 24, curve: 0 }
+    ],
       sysRamType: 'ddr5', vramType: 'gddr7',
       sockets: Array.of({
         id: 's_fe', name: 'GB202-FE', role: 'gpu', x: 14, y: 6, subW: 12, subH: 12,

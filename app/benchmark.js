@@ -49,27 +49,29 @@ if (btnPwr) {
 
   // Горячие клавиши
   window.addEventListener('keydown', e => {
-    if (e.key === 'Tab' && state.level === 0) {
-      e.preventDefault();
-      state.pcbTool = state.pcbTool === 'poly' ? 'ram' : 'poly';
-      render();
-      return;
-    }
-  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.code === 'KeyZ') {
+  const editing = document.activeElement && (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'SELECT' || document.activeElement.tagName === 'TEXTAREA');
+  if (e.key === 'Tab' && state.level === 0 && !editing) {
+    e.preventDefault();
+    state.pcbTool = state.pcbTool === 'poly' ? 'ram' : 'poly';
+    render();
+    return;
+  }
+  if (!editing && (e.ctrlKey || e.metaKey) && !e.shiftKey && e.code === 'KeyZ') {
     e.preventDefault();
     if (typeof undoState === 'function') undoState();
     return;
   }
-  if ((e.ctrlKey || e.metaKey) && (e.code === 'KeyX' || e.code === 'KeyY' || (e.shiftKey && e.code === 'KeyZ'))) {
+  if (!editing && (e.ctrlKey || e.metaKey) && (e.code === 'KeyX' || e.code === 'KeyY' || (e.shiftKey && e.code === 'KeyZ'))) {
     e.preventDefault();
     if (typeof redoState === 'function') redoState();
     return;
   }
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
+  if (!editing && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
     e.preventDefault();
     duplicateSelected();
     return;
   }
+  if (editing) return;
     if (document.activeElement && (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'SELECT' || document.activeElement.tagName === 'TEXTAREA')) return;
     if (!e.ctrlKey && !e.metaKey && !e.altKey) {
       if (e.code === 'BracketLeft') {
@@ -849,9 +851,21 @@ render();
       if (saved && typeof saved === 'object') Object.assign(curTheme, saved);
     } catch (_) {}
 
-    function applyUiTheme(th) {
-      curTheme = Object.assign({}, DEFAULT_THEME, th);
-      try { localStorage.setItem('chipforge_ui_theme', JSON.stringify(curTheme)); } catch (_) {}
+  function sanitizeHex(val, fallback) {
+    return (typeof val === 'string' && /^#[0-9a-fA-F]{6}$/.test(val.trim())) ? val.trim() : fallback;
+  }
+
+  function applyUiTheme(th) {
+    const src = (th && typeof th === 'object') ? th : {};
+    curTheme = {
+      accent:  sanitizeHex(src.accent,  DEFAULT_THEME.accent),
+      border:  sanitizeHex(src.border,  DEFAULT_THEME.border),
+      panelBg: sanitizeHex(src.panelBg, DEFAULT_THEME.panelBg),
+      boardBg: sanitizeHex(src.boardBg, DEFAULT_THEME.boardBg),
+      text:    sanitizeHex(src.text,    DEFAULT_THEME.text),
+      btnBg:   sanitizeHex(src.btnBg,   DEFAULT_THEME.btnBg)
+    };
+    try { localStorage.setItem('chipforge_ui_theme', JSON.stringify(curTheme)); } catch (_) {}
 
       let st = document.getElementById('chipforgeCustomTheme');
       if (!st) {
@@ -860,13 +874,15 @@ render();
         document.head.appendChild(st);
       }
       st.textContent = `
-        :root {
-          --bg: ${curTheme.boardBg} !important;
-          --panel: ${curTheme.panelBg} !important;
-          --border: ${curTheme.border} !important;
-          --accent: ${curTheme.accent} !important;
-          --text: ${curTheme.text} !important;
-        }
+    :root {
+      --bg: ${curTheme.boardBg} !important;
+      --panel: ${curTheme.panelBg} !important;
+      --card: ${curTheme.btnBg} !important;
+      --border: ${curTheme.border} !important;
+      --accent: ${curTheme.accent} !important;
+      --text: ${curTheme.text} !important;
+      --muted: ${curTheme.text}B3 !important;
+    }
         body { background: ${curTheme.boardBg} !important; color: ${curTheme.text} !important; }
         .topbar, header, #leftPanel, #rightPanel, #bottomBar {
           background: ${curTheme.panelBg} !important;
@@ -1095,7 +1111,7 @@ closeBtn.onclick = () => toggleModal(false);
 backdrop.onclick = e => { if (e.target === backdrop) toggleModal(false); };
 window.addEventListener('keydown', e => {
 if (document.activeElement && (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'SELECT' || document.activeElement.tagName === 'TEXTAREA')) return;
-if (e.key === 'F1' || e.key === '?' || e.key === '/') {
+if (e.key === 'F1' || e.key === '?') {
 e.preventDefault();
 toggleModal(backdrop.style.display !== 'flex');
 } else if (e.key === 'Escape' && backdrop.style.display === 'flex') {

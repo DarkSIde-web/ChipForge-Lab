@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const AMBIENT = () => 24;
+  const AMBIENT = () => 35;
   const STEP = 16;
   const PAD = 6;
 
