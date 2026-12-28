@@ -127,9 +127,10 @@
       (s.chiplets || []).forEach(c => {
         const cs = sr.chipletStats.get(c.id);
         if (!cs || cs.isEmpty) return;
-        add('die:' + c.id, 'die', { w: c.w, h: c.h },
-          cs.maxTemp || AMBIENT(),
-          { x: s.x + c.x - ox + m, y: s.y + c.y - oy + m, w: c.w, h: c.h });
+add('die:' + c.id, 'die', { w: c.w / 5, h: c.h / 5 },
+  cs.maxTemp || AMBIENT(),
+  { x: s.x + (c.x / 5) - ox + m, y: s.y + (c.y / 5) - oy + m, w: c.w / 5, h: c.h / 5 });
+
       });
     });
 

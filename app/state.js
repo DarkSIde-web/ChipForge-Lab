@@ -9,17 +9,27 @@ const NODES = {
   10: { name: '10 нм / Intel 7', density: 0.65, pwrMult: 1.32, freqBonus: 0.90, defectRate: 0.0005 },
   14: { name: '14 нм (Legacy)',  density: 0.48, pwrMult: 1.55, freqBonus: 0.82, defectRate: 0.0004 }
 };
+function getNodeSizeScale(nodeNm) {
+  const nDef = getProp(NODES, nodeNm) || NODES[4];
+  return Math.round(Math.sqrt(1.18 / (nDef.density || 1.0)) * 100) / 100;
+}
 
 const BLOCK_DEFS = {
-  pcore: { name: 'P-ядро',      w: 2, h: 2, cls: 'b-pcore', desc: 'Мощное производительное ядро' },
-  ecore: { name: 'E-ядро',      w: 1, h: 1, cls: 'b-ecore', desc: 'Энергоэффективное компактное ядро' },
-  gpu:   { name: 'GPU-блок',    w: 2, h: 3, cls: 'b-gpu',   desc: 'Шейдерный кластер (масштабируемый)' },
-  rt:    { name: 'RT-ядра',     w: 1, h: 2, cls: 'b-rt',    desc: 'Аппаратная трассировка лучей' },
-  npu:   { name: 'Тензор / NPU',w: 1, h: 2, cls: 'b-npu',   desc: 'DLSS / Апскейлинг и ИИ-ускорение' },
-  l3:    { name: 'Кэш L3',      w: 2, h: 1, cls: 'b-l3',    desc: 'Общий кэш (поддержка 3D V-Cache)' },
-  mem:   { name: 'Память PHY',  w: 1, h: 2, cls: 'b-mem',   desc: 'Контроллер памяти (64-bit на клетку)' },
-  io:    { name: 'I/O PCIe',    w: 1, h: 2, cls: 'b-io',    desc: 'Линии PCIe / Interconnect (x8 на клетку)' },
-  tsv:   { name: 'Мост TSV',    w: 1, h: 1, cls: 'b-tsv',   desc: 'Вертикальный теплоотвод сквозь кремний' }
+  pcore:    { name: 'P-ядро',           w: 1.8, h: 1.8, cls: 'b-pcore', scalable: false, desc: 'Производительное ядро (3.24 мм² на 4нм)' },
+  ecore:    { name: 'E-ядро',           w: 0.8, h: 0.8, cls: 'b-ecore', scalable: false, desc: 'Энергоэффективное ядро (0.64 мм²)' },
+  lp_ecore: { name: 'LP-E ядро',        w: 0.6, h: 0.6, cls: 'b-ecore', scalable: false, desc: 'Фоновое ядро SoC (0.36 мм², без Boost)' },
+  gpu:      { name: 'GPU-блок',         w: 1.0, h: 1.0, cls: 'b-gpu',   scalable: true,  desc: 'Шейдерный кластер (растягиваемый от 1×1 мм)' },
+  rt:       { name: 'RT-ядра',          w: 1.0, h: 1.0, cls: 'b-rt',    scalable: true,  desc: 'Аппаратная трассировка лучей (растягиваемая)' },
+  npu:      { name: 'Тензор / NPU',     w: 1.0, h: 1.0, cls: 'b-npu',   scalable: true,  desc: 'DLSS / ИИ-ускорение (растягиваемый)' },
+  l3:       { name: 'Кэш L3',           w: 1.0, h: 1.0, cls: 'b-l3',    scalable: true,  desc: 'Общий кэш L3 (растягиваемый, 3D V-Cache)' },
+  l4:       { name: 'Infinity Cache',   w: 1.0, h: 1.0, cls: 'b-l3',    scalable: true,  desc: 'Крупный буфер L4 (растягиваемый, +hitRate)' },
+  mem:      { name: 'Память PHY',       w: 1.0, h: 1.0, cls: 'b-mem',   scalable: true,  desc: 'Физический интерфейс памяти (растягиваемый)' },
+  imc:      { name: 'Контроллер IMC',   w: 1.0, h: 1.0, cls: 'b-mem',   scalable: true,  desc: 'Memory Subsystem — контроллер каналов и частоты ОЗУ' },
+  io:       { name: 'I/O PCIe',         w: 1.0, h: 1.0, cls: 'b-io',    scalable: true,  desc: 'Линии PCIe / Interconnect (растягиваемый)' },
+  codec:    { name: 'Видеокодек',       w: 1.0, h: 1.0, cls: 'b-rt',    scalable: true,  desc: 'Аппаратный медиа-движок AV1 / HEVC (Xe Media)' },
+  display:  { name: 'Display Engine',   w: 1.0, h: 1.0, cls: 'b-io',    scalable: true,  desc: 'Контроллер вывода изображения на HDMI / DP (растягиваемый)' },
+  hbm:      { name: 'Стек HBM3e',       w: 1.0, h: 1.0, cls: 'b-gpu',   scalable: true,  desc: '3D-стек памяти HBM3e на подложке/кристалле' },
+  tsv:      { name: 'Мост TSV',         w: 0.5, h: 0.5, cls: 'b-tsv',   scalable: false, desc: 'Вертикальный теплоотвод сквозь кремний' }
 };
 
 const INTERCONNECTS = {
@@ -45,7 +55,6 @@ const RAM_FORMS = {
   dimm:   { name: 'Планка DIMM (Десктоп • 133×10 мм)',  w: 2, h: 26, bus: 64, defGB: 16, latMod: 4.0, gpu: false },
   lp_bga: { name: 'BGA Распайка LPDDR (10×15мм)',w: 2, h: 3,  latMod: -2.0, bus: 64,   defGB: 16, gpu: false },
   g_bga:  { name: 'VRAM Банка GDDR (15×15мм)',   w: 3, h: 3,  latMod: 0,    bus: 32,   defGB: 4,  gpu: true },
-  hbm_st: { name: 'HBM3e Стек (15×20мм)',        w: 3, h: 4,  latMod: -4.0, bus: 1024, defGB: 16, gpu: true }
 };
 
 const TIM_DEFS = {
@@ -115,7 +124,14 @@ const TERM_TOOLTIPS = {
   ripple:  'Ripple — пульсации напряжения питания; сглаживаются установкой дросселей (1 дроссель на 1 фазу VRM).',
   vcache:  '3D V-Cache — дополнительный кристалл кэша L3 (+64 МБ), напаянный вертикально поверх ядра.',
   fpi:     'FPI (Fins Per Inch) — плотность рёбер радиатора на дюйм; выше FPI = больше площадь, но выше шум и сопротивление потоку.',
-  emib:    'EMIB / CoWoS — кремниевые мосты или интерпозер для высокоскоростного соединения чиплетов на одной подложке.'
+  emib:    'EMIB / CoWoS — кремниевые мосты или интерпозер для высокоскоростного соединения чиплетов на одной подложке.',
+  lp_ecore: 'LP-E ядро — сверхэкономичное фоновое ядро; в простое P/E-ядра засыпают, продлевая автономность АКБ.',
+  imc:      'IMC (Integrated Memory Controller) — контроллер памяти кристалла; задаёт число каналов (1/2/4) и потолок ПСП.',
+  l4:       'Infinity Cache / L4 — массивный кэш последнего уровня на кристалле; резко снижает обращения в ОЗУ/VRAM.',
+  codec:    'Media / Video Codec — аппаратный блок AV1/HEVC; без него видеопоток грузит и греет GPU/CPU.',
+  display:  'Display Engine — контроллер вывода на мониторы; без него видеопорты HDMI / DP на плате неактивны.',
+  hbm:      'HBM3e Stack — вертикальный стек памяти прямо на подложке/кристалле с широчайшей шиной 1024-bit.'
+
 };
 
 /* === НАЧАЛЬНОЕ СОСТОЯНИЕ СИМУЛЯТОРА === */
@@ -397,6 +413,149 @@ function getProp(obj, key) {
 function rectsOverlap(a, b) {
   return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
 }
+/* === ГЕОМЕТРИЯ КРИСТАЛЛА В ММ (FLOAT 0.1 ММ) И СОСТАВНЫЕ ФОРМЫ SHAPE (v4.0) === */
+
+function roundMm(v) {
+  return Math.round((Number(v) || 0) * 10) / 10;
+}
+
+// Возвращает массив прямоугольников блока в локальных координатах блока (в мм)
+function getBlockLocalParts(b) {
+  if (Array.isArray(b.shape) && b.shape.length > 0) {
+    return b.shape.map(p => ({
+      x: roundMm(p.x),
+      y: roundMm(p.y),
+      w: Math.max(0.1, roundMm(p.w)),
+      h: Math.max(0.1, roundMm(p.h))
+    }));
+  }
+  return [{ x: 0, y: 0, w: Math.max(0.1, roundMm(b.w || 1)), h: Math.max(0.1, roundMm(b.h || 1)) }];
+}
+
+// Возвращает массив прямоугольников блока в координатах кристалла (в мм)
+function getBlockWorldParts(b, overrideX, overrideY) {
+  const bx = overrideX !== undefined ? overrideX : b.x;
+  const by = overrideY !== undefined ? overrideY : b.y;
+  return getBlockLocalParts(b).map(p => ({
+    x: roundMm(bx + p.x),
+    y: roundMm(by + p.y),
+    w: p.w,
+    h: p.h
+  }));
+}
+
+// Точная площадь блока в мм² по его составной форме shape
+function getBlockAreaMm2(b) {
+  const parts = getBlockLocalParts(b);
+  const sum = parts.reduce((acc, p) => acc + p.w * p.h, 0);
+  return Math.max(0.1, +(sum.toFixed(2)));
+}
+
+// Проверка пересечения двух блоков с учётом их составных форм shape (с допуском 0.01 мм)
+function blocksOverlapShape(b1, b2, b1OverrideX, b1OverrideY) {
+  const eps = 0.01;
+  const p1List = getBlockWorldParts(b1, b1OverrideX, b1OverrideY);
+  const p2List = getBlockWorldParts(b2);
+  for (let i = 0; i < p1List.length; i++) {
+    const a = p1List[i];
+    for (let j = 0; j < p2List.length; j++) {
+      const b = p2List[j];
+      if (a.x + eps < b.x + b.w && a.x + a.w - eps > b.x &&
+          a.y + eps < b.y + b.h && a.y + a.h - eps > b.y) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+// Проверка, что все части составного блока помещаются внутри кристалла (0..c.w, 0..c.h)
+function isBlockInsideChiplet(b, c, overrideX, overrideY) {
+  const eps = 0.01;
+  const parts = getBlockWorldParts(b, overrideX, overrideY);
+  return parts.every(p => p.x >= -eps && p.y >= -eps && p.x + p.w <= c.w + eps && p.y + p.h <= c.h + eps);
+}
+
+// Генератор пресетов составных форм (rect | l_shape | g_shape | notch)
+function buildBlockShapePreset(preset, w, h) {
+  const W = Math.max(0.4, roundMm(w));
+  const H = Math.max(0.4, roundMm(h));
+  if (preset === 'l_shape') {
+    const legW = Math.max(0.2, roundMm(W * 0.45));
+    const baseH = Math.max(0.2, roundMm(H * 0.45));
+    return [
+      { x: 0, y: 0, w: legW, h: roundMm(H - baseH) },
+      { x: 0, y: roundMm(H - baseH), w: W, h: baseH }
+    ];
+  }
+  if (preset === 'g_shape') {
+    const topH = Math.max(0.2, roundMm(H * 0.45));
+    const legW = Math.max(0.2, roundMm(W * 0.45));
+    return [
+      { x: 0, y: 0, w: W, h: topH },
+      { x: 0, y: topH, w: legW, h: roundMm(H - topH) }
+    ];
+  }
+if (preset === 'notch') {
+  const Wsafe = Math.max(0.8, W);
+  const sideW = Math.max(0.2, roundMm(Wsafe * 0.3));
+  const midH = Math.max(0.2, roundMm(H * 0.55));
+  return [
+    { x: 0, y: 0, w: sideW, h: H },
+    { x: sideW, y: 0, w: Math.max(0.2, roundMm(Wsafe - sideW * 2)), h: midH },
+    { x: roundMm(Wsafe - sideW), y: 0, w: sideW, h: H }
+  ];
+  }
+  return null; // обычный прямоугольник (использует w и h напрямую)
+}
+
+// Миграция старых сохранений и пресетов в стандарт v4.0 (1 клетка = 1.0 мм float)
+function migrateProjectToV4(st) {
+  if (!st || !Array.isArray(st.sockets)) return;
+  const isLegacy = !st.dieFormatVersion || st.dieFormatVersion < 4;
+  st.sockets.forEach(s => {
+    (s.chiplets || []).forEach(c => {
+      c.w = roundMm(c.w || 4);
+      c.h = roundMm(c.h || 4);
+      (c.blocks || []).forEach(b => {
+        b.x = roundMm(b.x || 0);
+        b.y = roundMm(b.y || 0);
+        b.w = roundMm(b.w || 1);
+        b.h = roundMm(b.h || 1);
+        if (!Array.isArray(b.ports)) b.ports = [];
+      });
+    });
+  });
+
+  // Перенос HBM3e с платы (Уровень 0) в виде блока на кристалле
+  if (Array.isArray(st.ramChips) && st.ramChips.some(m => m.form === 'hbm_st')) {
+    const hbmOnPcb = st.ramChips.filter(m => m.form === 'hbm_st' || m.memKey === 'hbm3e');
+    st.ramChips = st.ramChips.filter(m => m.form !== 'hbm_st' && m.memKey !== 'hbm3e');
+    const targetSock = st.sockets.find(s => s.role === 'gpu') || st.sockets[0];
+    const targetChip = targetSock && targetSock.chiplets && targetSock.chiplets[0];
+    if (targetChip) {
+hbmOnPcb.forEach((hm, idx) => {
+  const nb = { id: 'b_hbm_' + Date.now() + '_' + idx, type: 'hbm', x: 0, y: 0, w: 3.0, h: 4.0, capGB: hm.capGB || 16, ports: [] };
+  let placed = false;
+  for (let yy = 0; yy <= Math.max(0, targetChip.h - nb.h) && !placed; yy = roundMm(yy + 0.5)) {
+    for (let xx = 0; xx <= Math.max(0, targetChip.w - nb.w) && !placed; xx = roundMm(xx + 0.5)) {
+      if (!targetChip.blocks.some(o => blocksOverlapShape(nb, o, xx, yy))) {
+        nb.x = xx; nb.y = yy;
+        targetChip.blocks.push(nb);
+        placed = true;
+      }
+    }
+  }
+});
+
+    }
+  }
+
+  st.dieFormatVersion = 4;
+  if (isLegacy && typeof showToast === 'function') {
+    setTimeout(() => showToast('ℹ Проект старой версии (v3.x) адаптирован под миллиметровую сетку v4.0'), 250);
+  }
+}
 
 function getActiveSocket() {
 let s = state.sockets.find(x => x.id === state.selectedSocketId);
@@ -416,28 +575,57 @@ state.selectedChipletId = c.id;
 }
 return c;
 }
-function addSlider(parent, label, min, max, step, val, onChange, hintFn) {
-  const wrap = el('div', 'slider-wrap');
-  const hdr = el('div', 'slider-hdr');
-  const valTag = el('b', '', String(val));
-  hdr.append(el('span', '', label), valTag);
+function addSlider(parent, label, min, max, step, val, onChange, tipFn) {
+  const wrap = el('div', '');
+  const lbl = el('div', '');
+  lbl.style.cssText = 'display:flex;justify-content:space-between;font-size:11px;color:#cbd5e1;margin-bottom:2px;';
+  const titleSpan = el('span', '', label + ':');
+  const valB = el('b', '', String(val));
+  lbl.append(titleSpan, valB);
+
   const inp = el('input');
-  inp.id = inp.name = 'ui_fld_' + (++_fieldUid);
   inp.type = 'range';
   inp.min = min;
   inp.max = max;
   inp.step = step;
   inp.value = val;
-  const hintTag = hintFn ? el('small', 'muted', hintFn(val)) : null;
-  if (hintTag) hintTag.style.cssText = 'display:block;font-size:10px;color:#38bdf8;margin-top:2px;';
+  if (tipFn) inp.dataset.tip = tipFn(val);
+
+  let lastVal = parseFloat(val);
+  let pendingVal = null;
+  let rafSlider = 0;
+
   inp.oninput = () => {
-    const num = parseFloat(inp.value);
-    valTag.textContent = String(num);
-    if (hintTag && hintFn) hintTag.textContent = hintFn(num);
-    onChange(num);
+    const nv = parseFloat(inp.value);
+    if (nv === lastVal) return;
+    lastVal = nv;
+    valB.textContent = inp.value;
+    if (tipFn) inp.dataset.tip = tipFn(nv);
+    pendingVal = nv;
+    if (!rafSlider) {
+      rafSlider = requestAnimationFrame(() => {
+        rafSlider = 0;
+        if (pendingVal === null) return;
+        const vToApply = pendingVal;
+        pendingVal = null;
+        window._draggingSlider = true;
+        window._skipHistoryCapture = true;
+        onChange(vToApply);
+      });
+    }
   };
-  wrap.append(hdr, inp);
-  if (hintTag) wrap.append(hintTag);
+  inp.onchange = () => {
+    if (rafSlider) { cancelAnimationFrame(rafSlider); rafSlider = 0; }
+    if (pendingVal !== null) {
+      onChange(pendingVal);
+      pendingVal = null;
+    }
+    window._draggingSlider = false;
+    window._skipHistoryCapture = false;
+    if (typeof render === 'function') render();
+  };
+
+  wrap.append(lbl, inp);
   parent.append(wrap);
 }
 let _fieldUid = 0;
@@ -529,6 +717,7 @@ function applyLoadedState(loaded) {
   state.manualWiringStrict = Boolean(loaded.manualWiringStrict);
   state.wiringStartItem = null;
   state.pcbLinks = Array.isArray(loaded.pcbLinks) ? loaded.pcbLinks : [];
+  migrateProjectToV4(state);
   if (typeof render === 'function') render();
 }
 
@@ -585,11 +774,14 @@ function duplicateSelected() {
     const c = getActiveChiplet();
     const b = c ? c.blocks.find(x => x.id === state.selectedBlockId) : null;
     if (!c || !b) return;
-    const spot = findFreeSpot(b.w, b.h, c.w, c.h, b.x, b.y, (nx, ny) =>
-      c.blocks.some(o => rectsOverlap({ x: nx, y: ny, w: b.w, h: b.h }, o))
-    );
-    if (!spot) { alert('На кристалле нет свободного места для копии.'); return; }
-    const copy = Object.assign({}, b, { id: 'b' + Date.now(), x: spot.x, y: spot.y });
+const copy = JSON.parse(JSON.stringify(b));
+copy.id = 'b' + Date.now();
+const spot = findFreeSpot(b.w, b.h, c.w, c.h, b.x, b.y, (nx, ny) =>
+  c.blocks.some(o => blocksOverlapShape(copy, o, nx, ny))
+);
+if (!spot) { showToast('Нет свободного места на кристалле'); return; }
+copy.x = roundMm(spot.x);
+copy.y = roundMm(spot.y);
     c.blocks.push(copy);
     state.selectedBlockId = copy.id;
     render();
@@ -600,9 +792,9 @@ function duplicateSelected() {
     const s = getActiveSocket();
     const c = getActiveChiplet();
     if (!s || !c) return;
-    const spot = findFreeSpot(c.w, c.h, s.subW, s.subH, c.x, c.y, (nx, ny) =>
-      s.chiplets.some(o => rectsOverlap({ x: nx, y: ny, w: c.w, h: c.h }, o))
-    );
+const spot = findFreeSpot(c.w, c.h, s.subW * 5, s.subH * 5, c.x, c.y, (nx, ny) =>
+  s.chiplets.some(o => rectsOverlap({ x: nx, y: ny, w: c.w, h: c.h }, o))
+);
     if (!spot) { alert('На подложке нет свободного места для копии чиплета.'); return; }
     const copy = JSON.parse(JSON.stringify(c));
     copy.id = 'c' + Date.now();
@@ -1177,6 +1369,10 @@ let _lastSnapJson = '';
 let _isRestoringHistory = false;
 
 function captureHistorySnapshot() {
+  if (window._skipHistoryCapture) return;
+  const now = Date.now();
+  if (window._lastSnapTs && (now - window._lastSnapTs) < 350) return;
+  window._lastSnapTs = now;
   if (_isRestoringHistory) return;
   try {
   const clean = Object.assign({}, state);
@@ -1186,6 +1382,7 @@ function captureHistorySnapshot() {
   delete clean._lastCycleTs;
   delete clean.lastMaxTemp;
   delete clean.wiringStartItem;
+  delete clean.placingPcbHole;
   clean.coolFans = (state.coolFans || []).map(f => {
     const c = Object.assign({}, f);
     delete c.liveRpmPct;

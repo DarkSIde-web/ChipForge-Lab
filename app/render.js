@@ -43,9 +43,8 @@ function render() {
   requestAnimationFrame(stepTick);
 }
 function renderNow() {
-  if (state.fanCurveEnabled) simulate(); // 1-й проход: вычисляем новую температуру под текущей нагрузкой
-  if (typeof captureHistorySnapshot === 'function') captureHistorySnapshot();
-  const sim = simulate();                // 2-й проход: ставим точные обороты по кривой, шум дБА и отвод СО
+if (typeof captureHistorySnapshot === 'function') captureHistorySnapshot();
+const sim = simulate();
   if (!window._v31TipReady) {
     window._v31TipReady = true;
     const tipBox = document.createElement('div');
@@ -104,10 +103,10 @@ if (btnPwr) {
     btnAb.textContent = state.abBaseline ? '⚖ База A зафиксирована (Сбросить)' : '⚖ Сравнить A/B';
     btnAb.classList.toggle('primary', Boolean(state.abBaseline));
   }
-  renderLeftPanel(sim);
-  renderCenterBoard(sim);
-  renderRightPanel(sim);
-  renderBottomBar(sim);
+if (!window._draggingSlider) renderLeftPanel(sim);
+renderCenterBoard(sim);
+if (!window._draggingSlider) renderRightPanel(sim);
+renderBottomBar(sim);
 
 if (!window._v31FirstTipShown) {
   window._v31FirstTipShown = true;
@@ -142,7 +141,7 @@ const topPx = Math.round(wr.top + 8);
 const posCss = side === 'left'
   ? ('left:' + Math.round(wr.left + 8) + 'px;')
   : ('right:' + Math.round(window.innerWidth - wr.right + 8) + 'px;');
-box.style.cssText = 'position:fixed;top:' + topPx + 'px;' + posCss + 'width:255px;max-height:' + Math.max(180, Math.round(wr.height - 16)) + 'px;overflow-y:auto;background:rgba(9,13,22,0.94);border:1px solid #334155;border-radius:10px;padding:10px;z-index:9980;color:#e2e8f0;box-shadow:0 14px 36px rgba(0,0,0,0.82);backdrop-filter:blur(8px);font-size:12px;';
+box.style.cssText = 'position:fixed;top:' + topPx + 'px;' + posCss + 'width:255px;max-height:' + Math.max(180, Math.round(wr.height - 16)) + 'px;overflow-y:auto;background:rgba(9,13,22,0.97);border:1px solid #334155;border-radius:10px;padding:10px;z-index:9980;color:#e2e8f0;box-shadow:0 10px 26px rgba(0,0,0,0.75);contain:content;font-size:12px;';
 box.replaceChildren();
 
   const hdr = el('div', '');
@@ -279,8 +278,10 @@ renderFloatingDrawer('left', toolLabel, toolDrawerNodes, state.leftDrawerCollaps
     p.append(el('div', 'sec-title', 'Подложка сокета ' + (s ? s.name : '')));
     const g1 = el('div', 'group');
 
-    addSlider(g1, 'Ширина подложки (X)', 6, 20, 1, s ? s.subW : 10, v => { if (s) { s.subW = v; render(); } });
-    addSlider(g1, 'Высота подложки (Y)', 6, 20, 1, s ? s.subH : 10, v => { if (s) { s.subH = v; render(); } });
+addSlider(g1, 'Ширина подложки (×5 мм)', 3, 20, 1, s ? s.subW : 10, v => { if (s) { s.subW = v; render(); } },
+  v => 'Ширина подложки: ' + (v * 5) + ' мм');
+addSlider(g1, 'Высота подложки (×5 мм)', 3, 20, 1, s ? s.subH : 10, v => { if (s) { s.subH = v; render(); } },
+  v => 'Высота подложки: ' + (v * 5) + ' мм');
     addSelect(g1, 'Тип упаковки (Interconnect):', Object.entries(INTERCONNECTS).map(x => ({ v: x.at(0), t: x.at(1).name })), s ? s.interconnect : 'emib', v => { if (s) { s.interconnect = v; render(); } });
 
     const addChipBtn = el('button', 'primary', '+ Добавить новый чиплет');
@@ -722,110 +723,195 @@ renderFloatingDrawer('left', toolLabel, toolDrawerNodes, state.leftDrawerCollaps
 }
 /* === ЦЕНТРАЛЬНАЯ РАБОЧАЯ ДОСКА (ВСЕ 4 УРОВНЯ) === */
 function renderCenterBoard(sim) {
-const wrap = document.getElementById('boardWrap');
-wrap.replaceChildren();
-wrap.style.alignItems = (state.zoom > 1.05 || state.level === -1 || state.level === 0) ? 'flex-start' : 'center';
-wrap.style.justifyContent = (state.zoom > 1.05 || state.level === -1 || state.level === 0) ? 'flex-start' : 'center';
-if (state.level === 2) renderDieLevel(sim, wrap);
-else if (state.level === 1) renderSubstrateLevel(sim, wrap);
-else if (state.level === 0) renderPcbLevel(sim, wrap);
-else renderCoolingLevel(sim, wrap);
+  const wrap = document.getElementById('boardWrap');
+  const savedScrollX = wrap.scrollLeft;
+  const savedScrollY = wrap.scrollTop;
+  const wrapW = wrap.clientWidth;
+  const wrapH = wrap.clientHeight;
+
+  wrap.replaceChildren();
+  wrap.style.alignItems = (state.zoom > 1.05 || state.level === -1 || state.level === 0) ? 'flex-start' : 'center';
+  wrap.style.justifyContent = (state.zoom > 1.05 || state.level === -1 || state.level === 0) ? 'flex-start' : 'center';
+  if (state.level === 2) renderDieLevel(sim, wrap);
+  else if (state.level === 1) renderSubstrateLevel(sim, wrap);
+  else if (state.level === 0) renderPcbLevel(sim, wrap);
+  else renderCoolingLevel(sim, wrap);
+
 const sub = wrap.querySelector('.substrate');
 if (sub) {
-  const z = state.zoom || 1;
-  const prevZ = window._lastBoardZoom || z;
-  const cx = (wrap.scrollLeft + wrap.clientWidth / 2) / prevZ;
-  const cy = (wrap.scrollTop + wrap.clientHeight / 2) / prevZ;
+  sub.style.contain = 'layout style';
+    const z = state.zoom || 1;
+    const prevZ = window._lastBoardZoom || z;
+    const cx = (savedScrollX + wrapW / 2) / prevZ;
+    const cy = (savedScrollY + wrapH / 2) / prevZ;
 
-  sub.style.transformOrigin = 'top left';
-  sub.style.transform = z === 1 ? '' : 'scale(' + z + ')';
+    sub.style.transformOrigin = 'top left';
+    sub.style.transform = z === 1 ? '' : 'scale(' + z + ')';
 
-  if (Math.abs(z - prevZ) > 0.001) {
-    wrap.scrollLeft = Math.max(0, cx * z - wrap.clientWidth / 2);
-    wrap.scrollTop = Math.max(0, cy * z - wrap.clientHeight / 2);
+    if (Math.abs(z - prevZ) > 0.001) {
+      wrap.scrollLeft = Math.max(0, cx * z - wrapW / 2);
+      wrap.scrollTop = Math.max(0, cy * z - wrapH / 2);
+    } else {
+      wrap.scrollLeft = savedScrollX;
+      wrap.scrollTop = savedScrollY;
+    }
+    window._lastBoardZoom = z;
   }
-  window._lastBoardZoom = z;
 }
-}
-/* === УРОВЕНЬ 2: ВНУТРИ КРИСТАЛЛА (ЯДРА, КЭШ, GPU, RT, NPU, TSV) === */
 
+/* === УРОВЕНЬ 2: ВНУТРИ КРИСТАЛЛА (ЯДРА, КЭШ, GPU, RT, NPU, TSV) === */
 function renderDieLevel(sim, wrap) {
   const s = getActiveSocket();
   const c = getActiveChiplet();
   if (!c) return;
   const cst = sim.chipletStats ? sim.chipletStats.get(c.id) : null;
 
-  document.getElementById('levelInfo').textContent = 'Уровень 2 • Кристалл ' + c.name + ' (' + c.w + '×' + c.h + ' = ' + (cst ? cst.area : 0) + ' мм², ' + c.node + ' нм, ' + (c.arch === 'arm' ? 'ARM64' : 'x86_64') + ')';
-  document.getElementById('hintInfo').textContent = 'ЛКМ по пустой клетке: поставить блок • Зажать ЛКМ на блоке: перетащить • ПКМ по блоку: удалить';
+  document.getElementById('levelInfo').textContent = 'Уровень 2 • Кристалл ' + c.name + ' (' + c.w + '×' + c.h + ' мм = ' + (cst ? cst.area : 0) + ' мм², ' + c.node + ' нм, ' + (c.arch === 'arm' ? 'ARM64' : 'x86_64') + ')';
+  document.getElementById('hintInfo').textContent = 'ЛКМ по сетке: поставить блок • Зажать ЛКМ на блоке: двигать (шаг 0.1 мм) • ПКМ по блоку: удалить';
 
-  const px = 56;
-  const step = px + 2;
+  const step = 30; // 30 px = 1.0 мм (1 деление 0.5 мм = 15 px)
+  const wPx = Math.round(c.w * step);
+  const hPx = Math.round(c.h * step);
+
   const board = el('div', 'substrate');
-  board.style.gridTemplateColumns = 'repeat(' + c.w + ', ' + px + 'px)';
-  for (let y = 0; y < c.h; y++) {
-    for (let x = 0; x < c.w; x++) {
-      const cell = el('div', 'cell');
-      cell.style.width = px + 'px';
-      cell.style.height = px + 'px';
-      cell.onclick = () => {
-        const def = getProp(BLOCK_DEFS, state.activePaletteType);
-        if (!def) return;
-        if (x + def.w > c.w || y + def.h > c.h) return;
-        const cand = { x, y, w: def.w, h: def.h };
-        if (c.blocks.some(o => rectsOverlap(cand, o))) return;
+  board.style.cssText = 'display:block;flex-shrink:0;position:relative;width:' + (wPx + 12) + 'px;height:' + (hPx + 12) + 'px;max-width:none;max-height:none;background:#09111a;border:1px solid #0284c7;';
 
-        const nb = { id: 'b' + Date.now(), type: state.activePaletteType, x, y, w: def.w, h: def.h };
-        if (nb.type === 'pcore') { nb.base = 3.8; nb.boost = 5.4; nb.uv = -30; nb.l1 = 96; nb.l2 = 2048; }
-        else if (nb.type === 'ecore') { nb.base = 2.6; nb.boost = 4.1; nb.uv = -25; nb.l1 = 64; nb.l2 = 1024; }
-        else if (nb.type === 'gpu') { nb.base = 1900; nb.boost = 2750; nb.uv = -30; nb.l1 = 128; nb.l2 = 4096; }
-        else if (nb.type === 'l3') { nb.cap = 32; nb.vcache = false; }
-
-        c.blocks.push(nb);
-        state.selectedBlockId = nb.id;
-        render();
-      };
-      board.append(cell);
-    }
+// Кэшируем отрисовку миллиметровой сетки по размеру кристалла c.w x c.h
+const gridKey = wPx + 'x' + hPx;
+const gridCv = el('div');
+gridCv.style.cssText = 'position:absolute;left:6px;top:6px;width:' + wPx + 'px;height:' + hPx + 'px;display:block;cursor:crosshair;';
+if (!window._dieGridCache || window._dieGridCache.key !== gridKey) {
+  const tmpCv = document.createElement('canvas');
+  tmpCv.width = wPx;
+  tmpCv.height = hPx;
+  const gctx = tmpCv.getContext('2d');
+  gctx.strokeStyle = 'rgba(255,255,255,0.05)';
+  gctx.lineWidth = 1;
+  for (let x = 0.5; x < c.w; x += 0.5) {
+    const px = Math.round(x * step) + 0.5;
+    gctx.beginPath(); gctx.moveTo(px, 0); gctx.lineTo(px, hPx); gctx.stroke();
   }
-  c.blocks.forEach(b => {
-    const def = getProp(BLOCK_DEFS, b.type) || BLOCK_DEFS.pcore;
-    const br = cst && cst.blocks ? cst.blocks.get(b.id) : { p: 0, freq: 0, temp: 35 };
-    const box = el('div', 'block-item ' + def.cls + (state.selectedBlockId === b.id ? ' selected' : ''));
-    box.style.cssText = 'left:' + (6 + b.x * step) + 'px;top:' + (6 + b.y * step) + 'px;width:' + (b.w * step - 2) + 'px;height:' + (b.h * step - 2) + 'px;';
+  for (let y = 0.5; y < c.h; y += 0.5) {
+    const py = Math.round(y * step) + 0.5;
+    gctx.beginPath(); gctx.moveTo(0, py); gctx.lineTo(wPx, py); gctx.stroke();
+  }
+  gctx.strokeStyle = 'rgba(56,189,248,0.22)';
+  for (let x = 0; x <= c.w; x += 1) {
+    const px = Math.round(x * step) + 0.5;
+    gctx.beginPath(); gctx.moveTo(px, 0); gctx.lineTo(px, hPx); gctx.stroke();
+  }
+  for (let y = 0; y <= c.h; y += 1) {
+    const py = Math.round(y * step) + 0.5;
+    gctx.beginPath(); gctx.moveTo(0, py); gctx.lineTo(wPx, py); gctx.stroke();
+  }
+  window._dieGridCache = { key: gridKey, url: tmpCv.toDataURL() };
+}
+gridCv.style.backgroundImage = 'url(' + window._dieGridCache.url + ')';
 
-    if (state.heatmapMode) {
-      box.style.background = heatCol(br.temp, 0.88);
-      box.style.boxShadow = '0 0 14px ' + heatCol(br.temp, 0.75);
-      box.style.borderColor = '#fff';
-    }
+gridCv.onclick = e => {
+  const rect = gridCv.getBoundingClientRect();
+  const z = state.zoom || 1;
+  const def = getProp(BLOCK_DEFS, state.activePaletteType);
+  if (!def) return;
+  const nScale = def.scalable ? 1.0 : (typeof getNodeSizeScale === 'function' ? getNodeSizeScale(c.node) : 1.0);
+  const bw = Math.max(0.4, roundMm(def.w * nScale));
+  const bh = Math.max(0, Math.max(0.4, roundMm(def.h * nScale)));
 
-    let subTxt = br.temp + '°C';
-    if (b.type === 'pcore' || b.type === 'ecore') subTxt = br.freq + 'ГГц • ' + br.p + 'Вт • ' + br.temp + '°';
-    else if (b.type === 'gpu') subTxt = Math.round(128 * ((b.w * b.h) / 6)) + ' ALU • ' + Math.round(br.freq) + 'МГц • ' + br.temp + '°';
-    else if (b.type === 'rt') subTxt = ((b.w * b.h) * 16) + ' RT • ' + br.temp + '°';
-    else if (b.type === 'npu') subTxt = ((b.w * b.h) * 64) + ' TOPS • ' + br.temp + '°';
-    else if (b.type === 'l3') subTxt = ((b.cap || 32) + (b.vcache ? 64 : 0)) + 'МБ' + (b.vcache ? ' 3D' : '') + ' • ' + br.temp + '°';
-    else if (b.type === 'mem') subTxt = ((b.w * b.h) * 64) + '-bit • ' + br.temp + '°';
-    else if (b.type === 'io') subTxt = 'PCIe x' + ((b.w * b.h) * 8) + ' • ' + br.temp + '°';
-    else if (b.type === 'tsv') subTxt = 'TSV • ' + br.temp + '°';
+  let x = roundMm(((e.clientX - rect.left) / z) / step);
+  let y = roundMm(((e.clientY - rect.top) / z) / step);
+  x = roundMm(Math.max(0, Math.min(c.w - bw, x)));
+  y = roundMm(Math.max(0, Math.min(c.h - bh, y)));
 
-    box.append(el('b', '', def.name), el('span', '', subTxt));
-    box.dataset.tip = (b.type === 'l3' && b.vcache) ? TERM_TOOLTIPS.vcache : (TERM_TOOLTIPS[b.type] || (def.name + ': ' + def.desc));
+  const cand = { x, y, w: bw, h: bh, type: state.activePaletteType };
+  if (!isBlockInsideChiplet(cand, c)) return;
+  if (c.blocks.some(o => blocksOverlapShape(cand, o))) return;
 
-    box.onclick = e => { e.stopPropagation(); state.selectedBlockId = b.id; render(); };
-    box.oncontextmenu = e => {
-      e.preventDefault();
-      c.blocks = c.blocks.filter(x => x.id !== b.id);
-      if (state.selectedBlockId === b.id) state.selectedBlockId = null;
-      render();
-    };
+  const nb = { id: 'b' + Date.now(), type: state.activePaletteType, x, y, w: bw, h: bh, ports: [] };
+    if (nb.type === 'pcore') { nb.base = 3.8; nb.boost = 5.4; nb.uv = -30; nb.l1 = 96; nb.l2 = 2048; }
+    else if (nb.type === 'ecore') { nb.base = 2.6; nb.boost = 4.1; nb.uv = -25; nb.l1 = 64; nb.l2 = 1024; }
+    else if (nb.type === 'lp_ecore') { nb.base = 2.2; }
+    else if (nb.type === 'gpu') { nb.base = 1900; nb.boost = 2750; nb.uv = -30; nb.l1 = 128; nb.l2 = 4096; }
+    else if (nb.type === 'l3') { nb.cap = 32; nb.vcache = false; }
+    else if (nb.type === 'l4') { nb.cap = 32; }
+    else if (nb.type === 'imc') { nb.channels = 2; nb.imcFreq = 6400; }
+    else if (nb.type === 'display') { nb.screens = 3; }
+    else if (nb.type === 'hbm') { nb.capGB = 16; }
 
-    makeDraggable(box, b, b.w, b.h, c.w, c.h, step,
-      (nx, ny) => !c.blocks.some(o => o.id !== b.id && rectsOverlap({ x: nx, y: ny, w: b.w, h: b.h }, o)),
-      (nx, ny) => { b.x = nx; b.y = ny; state.selectedBlockId = b.id; }
-    );
-    board.append(box);
-  });
+    c.blocks.push(nb);
+    state.selectedBlockId = nb.id;
+    render();
+  };
+  board.append(gridCv);
+
+c.blocks.forEach(b => {
+  const def = getProp(BLOCK_DEFS, b.type) || BLOCK_DEFS.pcore;
+  const br = cst && cst.blocks ? cst.blocks.get(b.id) : { p: 0, freq: 0, temp: 35 };
+  const bAreaMm2 = typeof getBlockAreaMm2 === 'function' ? getBlockAreaMm2(b) : (b.w * b.h);
+  const hasCustomShape = Array.isArray(b.shape) && b.shape.length > 0;
+
+  const box = el('div', 'block-item ' + (hasCustomShape ? '' : def.cls) + (state.selectedBlockId === b.id ? ' selected' : ''));
+  box.style.cssText = 'left:' + (6 + b.x * step) + 'px;top:' + (6 + b.y * step) + 'px;width:' + (b.w * step - 2) + 'px;height:' + (b.h * step - 2) + 'px;' +
+    (hasCustomShape ? 'background:transparent;border:none;box-shadow:none;' : '');
+
+  if (hasCustomShape) {
+    const localParts = getBlockLocalParts(b);
+    localParts.forEach(pt => {
+      const subPart = el('div', def.cls);
+      subPart.style.cssText = 'position:absolute;left:' + (pt.x * step) + 'px;top:' + (pt.y * step) + 'px;width:' + (pt.w * step - 2) + 'px;height:' + (pt.h * step - 2) + 'px;border-radius:5px;pointer-events:none;z-index:0;' +
+        (state.selectedBlockId === b.id ? 'outline:2px solid #fff;' : '') +
+        (state.heatmapMode ? ('background:' + heatCol(br.temp, 0.88) + ';') : '');
+      box.append(subPart);
+    });
+  } else if (state.heatmapMode) {
+    box.style.background = heatCol(br.temp, 0.88);
+    box.style.boxShadow = '0 0 14px ' + heatCol(br.temp, 0.75);
+    box.style.borderColor = '#fff';
+  }
+
+  let subTxt = br.temp + '°C';
+  if (b.type === 'pcore' || b.type === 'ecore' || b.type === 'lp_ecore') subTxt = br.freq + 'ГГц • ' + br.p + 'Вт • ' + br.temp + '°';
+else if (b.type === 'gpu') {
+  const dMult = (s && s.role === 'gpu') ? 2.3 : 1.0;
+  subTxt = Math.round(128 * (bAreaMm2 / 6) * dMult) + ' ALU • ' + Math.round(br.freq) + 'МГц • ' + br.temp + '°';
+}
+  else if (b.type === 'rt') subTxt = Math.max(1, Math.round(bAreaMm2 * 4.8)) + ' RT • ' + br.temp + '°';
+  else if (b.type === 'npu') subTxt = Math.round(bAreaMm2 * 8) + ' TOPS • ' + br.temp + '°';
+  else if (b.type === 'l3') subTxt = ((b.cap || 32) + (b.vcache ? 64 : 0)) + 'МБ' + (b.vcache ? ' 3D' : '') + ' • ' + br.temp + '°';
+  else if (b.type === 'l4') subTxt = (b.cap || 32) + 'МБ L4 • ' + br.temp + '°';
+else if (b.type === 'mem') {
+  const maxB = Math.max(64, Math.floor(bAreaMm2 / 1.5) * 64);
+  subTxt = Math.min(maxB, b.busBits || 128) + '-bit • ' + br.temp + '°';
+}
+else if (b.type === 'imc') subTxt = (b.channels || 2) + 'ch ' + (b.imcFreq || 6400) + ' • ' + br.temp + '°';
+else if (b.type === 'io') {
+  const maxL = Math.max(8, Math.floor(bAreaMm2 / 0.4) * 4);
+  subTxt = 'PCIe x' + Math.min(maxL, b.pcieLanes || 20) + ' • ' + br.temp + '°';
+}
+else if (b.type === 'codec') subTxt = (b.engines || 1) + '× Media • ' + br.temp + '°';
+  else if (b.type === 'display') subTxt = (b.screens || 3) + ' экр. • ' + br.temp + '°';
+  else if (b.type === 'hbm') subTxt = (b.capGB || 16) + 'ГБ HBM • ' + br.temp + '°';
+  else if (b.type === 'tsv') subTxt = 'TSV • ' + br.temp + '°';
+
+  const titleLbl = el('b', '', def.name); titleLbl.style.cssText = 'position:relative;z-index:2;';
+  const subLbl = el('span', '', subTxt); subLbl.style.cssText = 'position:relative;z-index:2;';
+  box.append(titleLbl, subLbl);
+  box.dataset.tip = (b.type === 'l3' && b.vcache) ? TERM_TOOLTIPS.vcache : (TERM_TOOLTIPS[b.type] || (def.name + ': ' + def.desc));
+
+  box.onclick = e => { e.stopPropagation(); state.selectedBlockId = b.id; render(); };
+  box.oncontextmenu = e => {
+    e.preventDefault();
+    c.blocks = c.blocks.filter(x => x.id !== b.id);
+    if (state.selectedBlockId === b.id) state.selectedBlockId = null;
+    render();
+  };
+
+  makeDraggable(box, b, b.w, b.h, c.w, c.h, step,
+    (nx, ny) => isBlockInsideChiplet(b, c, nx, ny) && !c.blocks.some(o => o.id !== b.id && blocksOverlapShape(b, o, nx, ny)),
+    (nx, ny) => { b.x = roundMm(nx); b.y = roundMm(ny); state.selectedBlockId = b.id; },
+    0.1 // шаг сетки 0.1 мм для Уровня 2!
+  );
+  board.append(box);
+});
   if (state.heatmapMode) appendHeatLegend(board);
   wrap.append(board);
 }
@@ -856,8 +942,13 @@ function renderSubstrateLevel(sim, wrap) {
 
   s.chiplets.forEach(c => {
     const cst = sr && sr.chipletStats ? sr.chipletStats.get(c.id) : null;
+    const cwSub = c.w / 5;
+    const chSub = c.h / 5;
+    const cxSub = c.x / 5;
+    const cySub = c.y / 5;
+
     const box = el('div', 'chiplet-box' + (state.selectedChipletId === c.id ? ' selected' : ''));
-    box.style.cssText = 'left:' + (6 + c.x * step) + 'px;top:' + (6 + c.y * step) + 'px;width:' + (c.w * step - 2) + 'px;height:' + (c.h * step - 2) + 'px;';
+box.style.cssText = 'left:' + (6 + cxSub * step) + 'px;top:' + (6 + cySub * step) + 'px;width:' + Math.max(18, cwSub * step - 2) + 'px;height:' + Math.max(18, chSub * step - 2) + 'px;overflow:hidden;';
 
     if (state.heatmapMode && cst) {
       box.style.background = 'rgba(15, 23, 42, 0.88)';
@@ -865,7 +956,7 @@ function renderSubstrateLevel(sim, wrap) {
         const br = cst.blocks.get(b.id);
         if (!br || br.temp < 45) return;
         const spot = el('div');
-        spot.style.cssText = 'position:absolute;left:' + (b.x * step) + 'px;top:' + (b.y * step) + 'px;width:' + (b.w * step) + 'px;height:' + (b.h * step) + 'px;background:' + heatCol(br.temp, 0.78) + ';box-shadow:0 0 12px ' + heatCol(br.temp, 0.85) + ';border-radius:3px;pointer-events:none;z-index:0;';
+        spot.style.cssText = 'position:absolute;left:' + ((b.x / 5) * step) + 'px;top:' + ((b.y / 5) * step) + 'px;width:' + ((b.w / 5) * step) + 'px;height:' + ((b.h / 5) * step) + 'px;background:' + heatCol(br.temp, 0.78) + ';box-shadow:0 0 12px ' + heatCol(br.temp, 0.85) + ';border-radius:3px;pointer-events:none;z-index:0;';
         box.append(spot);
       });
     }
@@ -874,7 +965,7 @@ function renderSubstrateLevel(sim, wrap) {
     const hdr = el('b', '', c.name + archTag);
     hdr.style.cssText = 'position:relative;z-index:2;text-shadow:0 1px 2px #000;';
 
-    const sub = el('small', '', c.w + '×' + c.h + ' (' + c.node + 'нм) • ' + (cst ? cst.pwr : 0) + 'Вт • ' + (cst ? cst.maxTemp : 35) + '°C');
+    const sub = el('small', '', c.w + '×' + c.h + ' мм (' + c.node + 'нм) • ' + (cst ? cst.pwr : 0) + 'Вт • ' + (cst ? cst.maxTemp : 35) + '°C');
     sub.style.cssText = 'position:relative;z-index:2;text-shadow:0 1px 2px #000;';
     box.append(hdr, sub);
 
@@ -899,9 +990,18 @@ function renderSubstrateLevel(sim, wrap) {
       render();
     };
 
-    makeDraggable(box, c, c.w, c.h, s.subW, s.subH, step,
-      (nx, ny) => !s.chiplets.some(o => o.id !== c.id && rectsOverlap({ x: nx, y: ny, w: c.w, h: c.h }, o)),
-      (nx, ny) => { c.x = nx; c.y = ny; state.selectedChipletId = c.id; }
+    // Перетаскивание в координатах клеток подложки (1 кл. = 5 мм, шаг 0.1 кл. = 0.5 мм)
+    makeDraggable(box, { x: cxSub, y: cySub }, cwSub, chSub, s.subW, s.subH, step,
+      (nx, ny) => {
+        const candMm = { x: roundMm(nx * 5), y: roundMm(ny * 5), w: c.w, h: c.h };
+        return !s.chiplets.some(o => o.id !== c.id && rectsOverlap(candMm, o));
+      },
+      (nx, ny) => {
+        c.x = roundMm(nx * 5);
+        c.y = roundMm(ny * 5);
+        state.selectedChipletId = c.id;
+      },
+      0.1
     );
     board.append(box);
   });
@@ -1187,14 +1287,14 @@ const handleWiringClick = (kind, id) => {
         const cst = sr.chipletStats.get(c.id);
         if (!cst) return;
         const cDiv = el('div');
-        cDiv.style.cssText = 'position:absolute;left:' + (c.x * step) + 'px;top:' + (c.y * step) + 'px;width:' + (c.w * step - 2) + 'px;height:' + (c.h * step - 2) + 'px;background:' + heatCol(cst.maxTemp, 0.45) + ';box-shadow:0 0 12px ' + heatCol(cst.maxTemp, 0.75) + ';border-radius:3px;pointer-events:none;z-index:0;overflow:hidden;';
+        cDiv.style.cssText = 'position:absolute;left:' + ((c.x / 5) * step) + 'px;top:' + ((c.y / 5) * step) + 'px;width:' + ((c.w / 5) * step - 2) + 'px;height:' + ((c.h / 5) * step - 2) + 'px;background:' + heatCol(cst.maxTemp, 0.45) + ';box-shadow:0 0 12px ' + heatCol(cst.maxTemp, 0.75) + ';border-radius:3px;pointer-events:none;z-index:0;overflow:hidden;';
 
         c.blocks.forEach(b => {
           const br = cst.blocks.get(b.id);
           if (!br) return;
           const bSpot = el('div');
-          bSpot.style.cssText = 'position:absolute;left:' + (b.x * step) + 'px;top:' + (b.y * step) + 'px;width:' + (b.w * step) + 'px;height:' + (b.h * step) + 'px;background:' + heatCol(br.temp, 0.75) + ';border-radius:2px;';
-          cDiv.append(bSpot);
+          bSpot.style.cssText = 'position:absolute;left:' + ((b.x / 5) * step) + 'px;top:' + ((b.y / 5) * step) + 'px;width:' + ((b.w / 5) * step) + 'px;height:' + ((b.h / 5) * step) + 'px;background:' + heatCol(br.temp, 0.75) + ';border-radius:2px;';
+         cDiv.append(bSpot);
         });
         box.append(cDiv);
       });
@@ -1841,14 +1941,18 @@ const maxActiveRadT = radList.reduce((acc, r) => Math.max(acc, r.t), 35);
             c.blocks.forEach(b => {
               const br = cst && cst.blocks ? cst.blocks.get(b.id) : null;
               if (!br || br.temp < 45) return;
-              const bx = s.x + c.x + b.x - ox + m, by = s.y + c.y + b.y - oy + m;
-              const dx = Math.max(0, Math.max(bx - (x + 0.5), (x + 0.5) - (bx + b.w)));
-              const dy = Math.max(0, Math.max(by - (y + 0.5), (y + 0.5) - (by + b.h)));
+              const bx = s.x + (c.x + b.x) / 5 - ox + m;
+              const by = s.y + (c.y + b.y) / 5 - oy + m;
+              const bwPcb = (b.w || 1) / 5;
+              const bhPcb = (b.h || 1) / 5;
+              const dx = Math.max(0, Math.max(bx - (x + 0.5), (x + 0.5) - (bx + bwPcb)));
+              const dy = Math.max(0, Math.max(by - (y + 0.5), (y + 0.5) - (by + bhPcb)));
               const sp = br.temp - Math.hypot(dx, dy) * 6.5;
               if (sp > tCell) tCell = sp;
             });
           });
         });
+
 
         sim.vrmDetails.forEach(vd => {
           const vx = vd.x - ox + m, vy = vd.y - oy + m;
@@ -2010,13 +2114,13 @@ const uncov = (cst.coolCoverPct || 0) < 85;
 const bg = state.heatmapMode ? heatCol(cst.maxTemp, 0.42) : (uncov ? 'rgba(239,68,68,0.22)' : 'rgba(16,185,129,0.12)');
 const brd = state.heatmapMode ? heatCol(cst.maxTemp, 0.95) : (uncov ? '#ef4444' : '#34d399');
 const shd = state.heatmapMode ? ('0 0 14px ' + heatCol(cst.maxTemp, 0.75)) : 'none';
-cg.style.cssText = 'position:absolute;left:' + (6 + (s.x + c.x - ox + m) * step) + 'px;top:' + (6 + (s.y + c.y - oy + m) * step) + 'px;width:' + (c.w * step - 2) + 'px;height:' + (c.h * step - 2) + 'px;border:1.5px solid ' + brd + ';background:' + bg + ';box-shadow:' + shd + ';border-radius:4px;pointer-events:none;z-index:2;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:8px;color:#fff;text-align:center;overflow:hidden;';
+cg.style.cssText = 'position:absolute;left:' + (6 + (s.x + c.x / 5 - ox + m) * step) + 'px;top:' + (6 + (s.y + c.y / 5 - oy + m) * step) + 'px;width:' + Math.max(8, (c.w / 5) * step - 2) + 'px;height:' + Math.max(8, (c.h / 5) * step - 2) + 'px;border:1.5px solid ' + brd + ';background:' + bg + ';box-shadow:' + shd + ';border-radius:4px;pointer-events:none;z-index:2;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:8px;color:#fff;text-align:center;overflow:hidden;';
 c.blocks.forEach(b => {
-const br = cst.blocks.get(b.id);
-if (!br) return;
-const bSpot = el('div');
-bSpot.style.cssText = 'position:absolute;left:' + (b.x * step) + 'px;top:' + (b.y * step) + 'px;width:' + (b.w * step) + 'px;height:' + (b.h * step) + 'px;background:' + heatCol(br.temp, state.heatmapMode ? 0.55 : 0.25) + ';border-radius:2px;pointer-events:none;z-index:0;';
-cg.append(bSpot);
+  const br = cst.blocks.get(b.id);
+  if (!br) return;
+  const bSpot = el('div');
+  bSpot.style.cssText = 'position:absolute;left:' + ((b.x / 5) * step) + 'px;top:' + ((b.y / 5) * step) + 'px;width:' + ((b.w / 5) * step) + 'px;height:' + ((b.h / 5) * step) + 'px;background:' + heatCol(br.temp, state.heatmapMode ? 0.55 : 0.25) + ';border-radius:2px;pointer-events:none;z-index:0;';
+  cg.append(bSpot);
 });
 const lbl = el('div', '', c.name + ' ' + cst.maxTemp + '°');
 lbl.style.cssText = 'position:relative;z-index:1;font-weight:700;text-shadow:0 1px 2px #000;';
@@ -2236,8 +2340,14 @@ box.oncontextmenu = e => { e.preventDefault(); state.coolRads = state.coolRads.f
 makeDraggable(box, rad, rad.w, rad.h, gridW, gridH, step, () => true, (nx, ny) => { rad.x = nx; rad.y = ny; });
 board.append(box);
 });
+const SVG_NS = 'http://www.' + 'w3.org/2000/svg';
+const pipesSvg = document.createElementNS(SVG_NS, 'svg');
+pipesSvg.setAttribute('width', String(gridW * step + 12));
+pipesSvg.setAttribute('height', String(gridH * step + 12));
+pipesSvg.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;z-index:16;overflow:visible;';
+board.append(pipesSvg);
+
 const drawPipe = (pts, dia, isDraft, pipeId) => {
-  const SVG_NS = 'http://www.' + 'w3.org/2000/svg';
   if (!pts || pts.length === 0) return;
   const cellW = PIPE_CELL_W[dia] || 1.6;
   const thickPx = Math.round(cellW * step);
@@ -2246,11 +2356,6 @@ const drawPipe = (pts, dia, isDraft, pipeId) => {
   const isSel = !isDraft && pipeId && state.selectedCoolItem && state.selectedCoolItem.kind === 'pipe' && state.selectedCoolItem.id === pipeId;
 
   if (pts.length >= 2) {
-    const svg = document.createElementNS(SVG_NS, 'svg');
-    svg.setAttribute('width', String(gridW * step + 12));
-    svg.setAttribute('height', String(gridH * step + 12));
-    svg.style.cssText = 'position:absolute;left:0;top:0;pointer-events:none;z-index:16;overflow:visible;';
-
     const cPts = pts.map(p => ({ x: 6 + (p.x + 0.5) * step, y: 6 + (p.y + 0.5) * step }));
     let d = 'M ' + cPts[0].x + ' ' + cPts[0].y;
     if (cPts.length === 2) {
@@ -2289,8 +2394,7 @@ const drawPipe = (pts, dia, isDraft, pipeId) => {
       mainPath.oncontextmenu = e => { e.preventDefault(); state.coolPipes = state.coolPipes.filter(p => p.id !== pipeId); render(); };
     }
 
-    svg.append(borderPath, mainPath);
-    board.append(svg);
+    pipesSvg.append(borderPath, mainPath);
   }
 
   pts.forEach(pt => {
@@ -2368,7 +2472,7 @@ if (state.heatmapMode) appendHeatLegend(board);
 wrap.append(board);
 }
 /* === УНИВЕРСАЛЬНЫЙ DRAG & DROP И ШКАЛА ТЕПЛОВИЗОРА === */
-function makeDraggable(domEl, obj, w, h, maxW, maxH, step, canDropFn, onCommitFn) {
+function makeDraggable(domEl, obj, w, h, maxW, maxH, step, canDropFn, onCommitFn, snapStep) {
 if (!domEl || !obj) return;
 domEl.style.cursor = 'grab';
 domEl.onmousedown = e => {
@@ -2385,8 +2489,9 @@ const dx = (mv.clientX - sx) / (state.zoom || 1);
 const dy = (mv.clientY - sy) / (state.zoom || 1);
 if (!moved && Math.hypot(dx, dy) < 7) return;
 moved = true;
-nx = Math.max(0, Math.min(maxW - w, Math.round(ox + dx / step)));
-ny = Math.max(0, Math.min(maxH - h, Math.round(oy + dy / step)));
+const snap = snapStep || 1;
+nx = roundMm(Math.max(0, Math.min(maxW - w, Math.round((ox + dx / step) / snap) * snap)));
+ny = roundMm(Math.max(0, Math.min(maxH - h, Math.round((oy + dy / step) / snap) * snap)));
 domEl.style.left = (6 + nx * step) + 'px';
 domEl.style.top = (6 + ny * step) + 'px';
 domEl.style.outline = canDropFn(nx, ny) ? '2px solid #10b981' : '2px solid #ef4444';
@@ -2446,77 +2551,173 @@ function renderRightPanel(sim) {
     const cst = c && sim.chipletStats ? sim.chipletStats.get(c.id) : null;
     const b = c ? c.blocks.find(x => x.id === state.selectedBlockId) : null;
 
-    if (b && c) {
-      const def = getProp(BLOCK_DEFS, b.type) || BLOCK_DEFS.pcore;
-      p.append(el('div', 'sec-title', 'Свойства блока: ' + def.name));
-      const g = el('div', 'group');
+  if (b && c) {
+    const def = getProp(BLOCK_DEFS, b.type) || BLOCK_DEFS.pcore;
+    const bAreaMm2 = typeof getBlockAreaMm2 === 'function' ? getBlockAreaMm2(b) : (b.w * b.h);
+    p.append(el('div', 'sec-title', 'Свойства: ' + def.name + ' (' + bAreaMm2 + ' мм²)'));
+    const g = el('div', 'group');
 
-      if (b.type === 'pcore' || b.type === 'ecore') {
-        addSlider(g, 'Базовая частота (ГГц)', 1.5, 5.0, 0.1, b.base, v => { b.base = v; render(); });
-        addSlider(g, 'Boost частота (ГГц)', 2.5, 6.8, 0.1, b.boost, v => { b.boost = v; render(); });
-        addSlider(g, 'Андервольтинг (мВ)', -120, 50, 5, b.uv || 0, v => { b.uv = v; render(); });
+    // Точные координаты X / Y в мм (шаг 0.1 мм)
+    addSlider(g, 'Позиция X (мм)', 0, Math.max(0, roundMm(c.w - b.w)), 0.1, b.x, v => {
+      const nv = roundMm(v);
+      if (isBlockInsideChiplet(b, c, nv, b.y) && !c.blocks.some(o => o.id !== b.id && blocksOverlapShape(b, o, nv, b.y))) {
+        b.x = nv; render();
+      }
+    });
+    addSlider(g, 'Позиция Y (мм)', 0, Math.max(0, roundMm(c.h - b.h)), 0.1, b.y, v => {
+      const nv = roundMm(v);
+      if (isBlockInsideChiplet(b, c, b.x, nv) && !c.blocks.some(o => o.id !== b.id && blocksOverlapShape(b, o, b.x, nv))) {
+        b.y = nv; render();
+      }
+    });
+
+    // Для растягиваемых блоков (def.scalable) — габариты в мм (шаг 0.1 мм) и пресеты форм L / Г / Вырез
+    if (def.scalable) {
+      const resizeScalable = (dim, val) => {
+        const oldVal = b[dim];
+        const oldShape = b.shape ? JSON.parse(JSON.stringify(b.shape)) : null;
+        b[dim] = roundMm(val);
+        if (b.shapePreset && b.shapePreset !== 'rect') {
+          b.shape = buildBlockShapePreset(b.shapePreset, b.w, b.h);
+        }
+        if (!isBlockInsideChiplet(b, c) || c.blocks.some(o => o.id !== b.id && blocksOverlapShape(b, o))) {
+          b[dim] = oldVal;
+          b.shape = oldShape;
+          return;
+        }
+        render();
+      };
+      addSlider(g, 'Ширина габарита W (мм)', 0.5, c.w, 0.1, b.w, v => resizeScalable('w', v));
+      addSlider(g, 'Высота габарита H (мм)', 0.5, c.h, 0.1, b.h, v => resizeScalable('h', v));
+
+      const shapeRow = el('div', 'row');
+      shapeRow.style.gap = '4px';
+      [
+        { k: 'rect', t: '▭ Прям.' },
+        { k: 'l_shape', t: '┗ L-форма' },
+        { k: 'g_shape', t: '┏ Г-форма' },
+        { k: 'notch', t: '⊔ Вырез' }
+      ].forEach(sp => {
+        const sb = el('button', (b.shapePreset || 'rect') === sp.k ? 'primary' : '', sp.t);
+        sb.style.cssText = 'flex:1;padding:3px 4px;font-size:10px;';
+        sb.onclick = () => {
+          const oldShape = b.shape;
+          const oldPreset = b.shapePreset;
+          b.shapePreset = sp.k;
+          b.shape = buildBlockShapePreset(sp.k, b.w, b.h);
+          if (!isBlockInsideChiplet(b, c) || c.blocks.some(o => o.id !== b.id && blocksOverlapShape(b, o))) {
+            b.shape = oldShape;
+            b.shapePreset = oldPreset;
+            if (typeof showToast === 'function') showToast('⚠ Эта форма пересекается с соседним блоком');
+            return;
+          }
+          render();
+        };
+        shapeRow.append(sb);
+      });
+      g.append(shapeRow);
+    }
+
+    if (b.type === 'pcore' || b.type === 'ecore') {
+      addSlider(g, 'Базовая частота (ГГц)', 1.5, 5.0, 0.1, b.base, v => { b.base = v; render(); });
+      addSlider(g, 'Boost частота (ГГц)', 2.5, 6.8, 0.1, b.boost, v => { b.boost = v; render(); });
+      addSlider(g, 'Андервольтинг (мВ)', -120, 50, 5, b.uv || 0, v => { b.uv = v; render(); });
       if (!state.noviceMode) {
         addSlider(g, 'Кэш L1 ядра (КБ)', 32, 256, 16, b.l1 || (b.type === 'pcore' ? 96 : 64), v => { b.l1 = v; render(); });
         addSlider(g, 'Кэш L2 ядра (КБ)', 256, 4096, 256, b.l2 || 1024, v => { b.l2 = v; render(); });
       }
-
-      } else if (b.type === 'gpu') {
-        const aluNow = Math.round(128 * ((b.w * b.h) / 6));
-        const rAlu = el('div', 'row');
-        rAlu.append(el('span', '', 'Шейдерных ядер в блоке:'), el('b', 'ok', aluNow + ' ALU'));
-        g.append(rAlu);
-
-        const resizeGpu = (dim, val) => {
-          const old = b[dim]; b[dim] = val;
-          if (b.x + b.w > c.w || b.y + b.h > c.h || c.blocks.some(o => o.id !== b.id && rectsOverlap(b, o))) { b[dim] = old; return; }
-          render();
-        };
-        addSlider(g, 'Ширина GPU-блока (X)', 1, c.w, 1, b.w, v => resizeGpu('w', v));
-        addSlider(g, 'Высота GPU-блока (Y)', 1, c.h, 1, b.h, v => resizeGpu('h', v));
-        addSlider(g, 'Базовая частота (МГц)', 800, 2600, 15, b.base, v => { b.base = v; render(); });
-        addSlider(g, 'Boost частота (МГц)', 1200, 3500, 15, b.boost, v => { b.boost = v; render(); });
-        addSlider(g, 'Андервольтинг (мВ)', -120, 50, 5, b.uv || 0, v => { b.uv = v; render(); });
+    } else if (b.type === 'lp_ecore') {
+      addSlider(g, 'Частота фонового LP-E (ГГц)', 1.2, 3.0, 0.1, b.base || 2.2, v => { b.base = v; render(); });
+      g.append(el('small', 'muted', 'LP-E ядро берёт на себя фон в Idle и усыпляет P/E-ядра для экономии батареи.'));
+} else if (b.type === 'gpu') {
+  const dMult = (getActiveSocket()?.role === 'gpu') ? 2.30 : 1.0;
+  const aluNow = Math.round(128 * (bAreaMm2 / 6) * dMult);
+      const rAlu = el('div', 'row');
+      rAlu.append(el('span', '', 'Шейдерных ядер в блоке:'), el('b', 'ok', aluNow + ' ALU'));
+      g.append(rAlu);
+      addSlider(g, 'Базовая частота (МГц)', 800, 2600, 15, b.base, v => { b.base = v; render(); });
+      addSlider(g, 'Boost частота (МГц)', 1200, 3500, 15, b.boost, v => { b.boost = v; render(); });
+      addSlider(g, 'Андервольтинг (мВ)', -120, 50, 5, b.uv || 0, v => { b.uv = v; render(); });
       if (!state.noviceMode) {
         addSlider(g, 'Кэш L1 кластера (КБ)', 32, 512, 32, b.l1 || 128, v => { b.l1 = v; render(); });
         addSlider(g, 'Кэш L2 кластера (КБ)', 1024, 16384, 1024, b.l2 || 4096, v => { b.l2 = v; render(); });
       }
+} else if (b.type === 'rt' || b.type === 'npu') {
+  const rStat = el('div', 'row');
+  if (b.type === 'rt') rStat.append(el('span', '', 'Блоков трассировки:'), el('b', 'ok', Math.max(1, Math.round(bAreaMm2 * 4.8)) + ' RT'));
+  else rStat.append(el('span', '', 'ИИ-производительность:'), el('b', 'ok', Math.round(bAreaMm2 * 8) + ' TOPS'));
+  g.append(rStat);
+} else if (b.type === 'mem') {
+  const maxB = Math.max(64, Math.floor(bAreaMm2 / 1.5) * 64);
+  addSlider(g, 'Ширина шины PHY (bit)', 64, Math.min(1024, maxB), 64, Math.min(maxB, b.busBits || 128), v => { b.busBits = v; render(); });
+  g.append(el('small', 'muted', 'Макс. ширина шины для площади ' + bAreaMm2 + ' мм²: ' + Math.min(1024, maxB) + '-bit.'));
+} else if (b.type === 'io') {
+  const maxL = Math.max(8, Math.floor(bAreaMm2 / 0.4) * 4);
+  addSlider(g, 'Линий PCIe 5.0 (x)', 4, Math.min(128, maxL), 4, Math.min(maxL, b.pcieLanes || 20), v => { b.pcieLanes = v; render(); });
+  g.append(el('small', 'muted', 'Макс. линий PCIe для площади ' + bAreaMm2 + ' мм²: x' + Math.min(128, maxL) + '.'));
 
-      } else if (b.type === 'rt' || b.type === 'npu' || b.type === 'mem' || b.type === 'io') {
-        const resizeAny = (dim, val) => {
-          const old = b[dim]; b[dim] = val;
-          if (b.x + b.w > c.w || b.y + b.h > c.h || c.blocks.some(o => o.id !== b.id && rectsOverlap(b, o))) { b[dim] = old; return; }
-          render();
-        };
-        const rStat = el('div', 'row');
-        if (b.type === 'rt') rStat.append(el('span', '', 'Блоков трассировки:'), el('b', 'ok', ((b.w * b.h) * 16) + ' RT'));
-        else if (b.type === 'npu') rStat.append(el('span', '', 'ИИ-производительность:'), el('b', 'ok', ((b.w * b.h) * 64) + ' TOPS'));
-        else if (b.type === 'mem') rStat.append(el('span', '', 'Ширина шины PHY:'), el('b', 'ok', ((b.w * b.h) * 64) + '-bit'));
-        else if (b.type === 'io') rStat.append(el('span', '', 'Интерфейс линий:'), el('b', 'ok', 'PCIe 5.0 x' + ((b.w * b.h) * 8)));
-        g.append(rStat);
-
-        addSlider(g, 'Ширина блока (X)', 1, c.w, 1, b.w, v => resizeAny('w', v));
-        addSlider(g, 'Высота блока (Y)', 1, c.h, 1, b.h, v => resizeAny('h', v));
-      } else if (b.type === 'l3') {
-        addSlider(g, 'Базовый объем L3 (МБ)', 8, 128, 8, b.cap || 32, v => { b.cap = v; render(); });
-        const rVc = el('div', 'row');
-        const chk = el('input'); chk.type = 'checkbox'; chk.checked = !!b.vcache;
-        chk.onchange = () => { b.vcache = chk.checked; render(); };
-        rVc.append(el('span', '', '3D V-Cache стек (+64 МБ):'), chk);
-        g.append(rVc);
-      } else {
-        g.append(el('small', 'muted', 'Мост TSV вертикально отводит тепло от соседних ядер к медной крышке.'));
-      }
+    } else if (b.type === 'l3') {
+      addSlider(g, 'Базовый объем L3 (МБ)', 4, 128, 2, b.cap || 32, v => { b.cap = v; render(); });
+      const rVc = el('div', 'row');
+      const chk = el('input'); chk.type = 'checkbox'; chk.checked = !!b.vcache;
+      chk.onchange = () => { b.vcache = chk.checked; render(); };
+      rVc.append(el('span', '', '3D V-Cache стек (+64 МБ):'), chk);
+      g.append(rVc);
+    } else if (b.type === 'l4') {
+      addSlider(g, 'Объём Infinity Cache (МБ)', 16, 128, 16, b.cap || 32, v => { b.cap = v; render(); });
+g.append(el('small', 'muted', 'Буфер L4 повышает Hit Rate и виртуальную пропускную способность памяти.'));
+} else if (b.type === 'imc') {
+addSelect(g, 'Число каналов памяти:', [
+{ v: 1, t: '1 канал (Single Channel)' },
+{ v: 2, t: '2 канала (Dual Channel)' },
+{ v: 4, t: '4 канала (Quad Channel)' }
+], b.channels || 2, v => { b.channels = +v; render(); });
+addSlider(g, 'Макс. частота контроллера (МТ/с)', 3200, 9600, 400, b.imcFreq || 6400, v => { b.imcFreq = v; render(); });
+} else if (b.type === 'codec') {
+  addSelect(g, 'Медиа-движки (Xe Media):', [
+    { v: 1, t: '1× Media Engine (AV1 / HEVC)' },
+    { v: 2, t: '2× Dual Media Engine (Стриминг + Рендер)' }
+  ], b.engines || 1, v => { b.engines = +v; render(); });
+g.append(el('small', 'muted', 'Аппаратный декодер AV1 / HEVC / H.264 — разгружает GPU при видео и стриминге.'));
+} else if (b.type === 'display') {
+addSelect(g, 'Поддержка мониторов:', [
+{ v: 2, t: 'До 2 экранов (4K 120Hz)' },
+{ v: 3, t: 'До 3 экранов (4K 144Hz)' },
+{ v: 4, t: 'До 4 экранов (8K / 4K 240Hz)' }
+], b.screens || 3, v => { b.screens = +v; render(); });
+} else if (b.type === 'hbm') {
+addSelect(g, 'Объём 3D-стека HBM3e:', [
+{ v: 8, t: '8 ГБ HBM3e (1024-bit)' },
+{ v: 16, t: '16 ГБ HBM3e (1024-bit)' },
+{ v: 24, t: '24 ГБ HBM3e (1024-bit)' },
+{ v: 32, t: '32 ГБ HBM3e (1024-bit)' }
+], b.capGB || 16, v => { b.capGB = +v; render(); });
+} else {
+g.append(el('small', 'muted', 'Мост TSV вертикально отводит тепло от соседних ядер к медной крышке.'));
+}
             const rotBtn = el('button', '', '↻ Повернуть блок (R)');
-      rotBtn.onclick = () => {
-        const nw = b.h, nh = b.w;
-        if (b.x + nw <= c.w && b.y + nh <= c.h && !c.blocks.some(o => o.id !== b.id && rectsOverlap({ x: b.x, y: b.y, w: nw, h: nh }, o))) {
-          b.w = nw;
-          b.h = nh;
-          render();
-        } else {
-          alert('Недостаточно свободного места для поворота блока на 90°.');
-        }
-      };
+rotBtn.onclick = () => {
+  const oldW = b.w, oldH = b.h;
+  const oldShape = b.shape ? JSON.parse(JSON.stringify(b.shape)) : null;
+  b.w = oldH;
+  b.h = oldW;
+  if (Array.isArray(b.shape)) {
+    b.shape = b.shape.map(pt => ({
+      x: roundMm(oldH - (pt.y + pt.h)),
+      y: roundMm(pt.x),
+      w: roundMm(pt.h),
+      h: roundMm(pt.w)
+    }));
+  }
+  if (isBlockInsideChiplet(b, c) && !c.blocks.some(o => o.id !== b.id && blocksOverlapShape(b, o))) {
+    render();
+  } else {
+    b.w = oldW;
+    b.h = oldH;
+    b.shape = oldShape;
+    alert('Недостаточно свободного места для поворота блока на 90°.');
+  }
+};
       g.append(rotBtn);
       const dupBtn = el('button', 'primary', '⧉ Копировать блок (Ctrl + D)');
       dupBtn.onclick = duplicateSelected;
@@ -2564,14 +2765,51 @@ function renderRightPanel(sim) {
     rName.append(el('span', '', 'Имя кристалла:'), inp);
     g.append(rName);
 
-    const resizeChip = (dim, val) => {
-      const old = c[dim]; c[dim] = val;
-      if (c.x + c.w > s.subW || c.y + c.h > s.subH || s.chiplets.some(o => o.id !== c.id && rectsOverlap(c, o))) { c[dim] = old; return; }
-      render();
-    };
-    addSlider(g, 'Ширина кристалла (X)', 2, s.subW, 1, c.w, v => resizeChip('w', v));
-    addSlider(g, 'Высота кристалла (Y)', 2, s.subH, 1, c.h, v => resizeChip('h', v));
-    addSelect(g, 'Техпроцесс (нм):', Object.entries(NODES).map(x => ({ v: x.at(0), t: x.at(1).name })), c.node, v => { c.node = +v; render(); });
+const maxChipW = (s.subW || 6) * 5;
+const maxChipH = (s.subH || 6) * 5;
+const minNeededW = Math.max(2, ...(c.blocks || []).map(b => roundMm((b.x || 0) + (b.w || 1))));
+const minNeededH = Math.max(2, ...(c.blocks || []).map(b => roundMm((b.y || 0) + (b.h || 1))));
+const resizeChip = (dim, val) => {
+  const old = c[dim];
+  c[dim] = Math.max(dim === 'w' ? minNeededW : minNeededH, val);
+  const cRectMm = { x: c.x, y: c.y, w: c.w, h: c.h };
+  if (c.x + c.w > maxChipW || c.y + c.h > maxChipH || s.chiplets.some(o => o.id !== c.id && rectsOverlap(cRectMm, o))) {
+    c[dim] = old;
+    return;
+  }
+  render();
+};
+
+addSlider(g, 'Ширина кристалла (мм)', 2, maxChipW, 0.5, c.w, v => resizeChip('w', roundMm(v)));
+addSlider(g, 'Высота кристалла (мм)', 2, maxChipH, 0.5, c.h, v => resizeChip('h', roundMm(v)));
+addSelect(g, 'Техпроцесс (нм):', Object.entries(NODES).map(x => ({ v: x.at(0), t: x.at(1).name })), c.node, v => {
+  const newNode = +v;
+  const ratio = getNodeSizeScale(newNode) / getNodeSizeScale(c.node);
+  c.node = newNode;
+  (c.blocks || []).forEach(b => {
+    b.x = roundMm(b.x * ratio);
+    b.y = roundMm(b.y * ratio);
+    b.w = Math.max(0.4, roundMm(b.w * ratio));
+    b.h = Math.max(0.4, roundMm(b.h * ratio));
+    if (Array.isArray(b.shape)) {
+      b.shape = b.shape.map(pt => ({
+        x: roundMm(pt.x * ratio),
+        y: roundMm(pt.y * ratio),
+        w: Math.max(0.2, roundMm(pt.w * ratio)),
+        h: Math.max(0.2, roundMm(pt.h * ratio))
+      }));
+    }
+  });
+  // Безопасное авторасширение кристалла с проверкой границ и соседей на подложке
+  const maxW = (s.subW || 10) * 5, maxH = (s.subH || 10) * 5;
+  const needW = Math.min(maxW, Math.max(c.w, ...(c.blocks || []).map(b => roundMm(b.x + b.w))));
+  const needH = Math.min(maxH, Math.max(c.h, ...(c.blocks || []).map(b => roundMm(b.y + b.h))));
+  const candChip = { x: c.x, y: c.y, w: needW, h: needH };
+  if (c.x + needW <= maxW && c.y + needH <= maxH && !s.chiplets.some(o => o.id !== c.id && rectsOverlap(candChip, o))) {
+    c.w = needW; c.h = needH;
+  }
+  render();
+});
     addSelect(g, 'Архитектура кристалла:', Array.of(
       { v: 'x86', t: 'x86_64 (Макс. совместимость)' },
       { v: 'arm', t: 'ARM64 (-28% TDP / Энергоэффект.)' }
@@ -3037,7 +3275,13 @@ function renderDiagnosticsCard(p, sim) {
     addIssue(1, 'Память не подключена (строгий режим)', 'Проведите трассу от ОЗУ/VRAM к сокету в режиме «Разводка связей».', { lvl: 0, tool: 'wire' });
   }
   if (sim.isBatLimited) {
-    addIssue(1, 'Упор в мощность АКБ / Нет батареи', 'БМС батареи режет частоты под нагрузкой.', { lvl: 0, tool: 'bat' });
+        addIssue(1, 'Упор в мощность АКБ / Нет батареи', 'БМС батареи режет частоты под нагрузкой.', { lvl: 0, tool: 'bat' });
+  }
+  if (sim.noImcOnDie) {
+        addIssue(1, 'На кристалле нет контроллера памяти (IMC / PHY)', 'Добавьте блок IMC или Память PHY на кристалл (Ур. 2).', { lvl: 2 });
+  }
+  if (sim.noDisplayEngine) {
+        addIssue(2, 'Нет Display Engine на кристалле', 'Видеопорты HDMI / DP на плате неактивны — добавьте блок Display Engine (Ур. 2).', { lvl: 2 });
   }
 
   // 2. Предупреждения

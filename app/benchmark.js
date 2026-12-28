@@ -28,21 +28,55 @@ if (btnPwr) {
 }
   document.getElementById('btnHeatmap').onclick = () => { state.heatmapMode = !state.heatmapMode; render(); };
 
-  // Управление зумом
+  // Управление зумом (быстрый путь без simulate() и пересборки DOM)
   const setZoom = (nz) => {
-    state.zoom = Math.max(0.4, Math.min(2.5, +nz.toFixed(2)));
-    render();
+    const z = Math.max(0.4, Math.min(2.5, +nz.toFixed(2)));
+    if (z === state.zoom) return;
+    state.zoom = z;
+
+    const zLbl = document.getElementById('zoomLabel');
+    if (zLbl) zLbl.textContent = Math.round(z * 100) + '%';
+
+    const wrapEl = document.getElementById('boardWrap');
+    const sub = wrapEl ? wrapEl.querySelector('.substrate') : null;
+    if (wrapEl && sub) {
+      const prevZ = window._lastBoardZoom || z;
+      const cx = (wrapEl.scrollLeft + wrapEl.clientWidth / 2) / prevZ;
+      const cy = (wrapEl.scrollTop + wrapEl.clientHeight / 2) / prevZ;
+
+      wrapEl.style.alignItems = (z > 1.05 || state.level === -1 || state.level === 0) ? 'flex-start' : 'center';
+      wrapEl.style.justifyContent = (z > 1.05 || state.level === -1 || state.level === 0) ? 'flex-start' : 'center';
+      sub.style.transformOrigin = 'top left';
+      sub.style.transform = z === 1 ? '' : 'scale(' + z + ')';
+
+      wrapEl.scrollLeft = Math.max(0, cx * z - wrapEl.clientWidth / 2);
+      wrapEl.scrollTop = Math.max(0, cy * z - wrapEl.clientHeight / 2);
+      window._lastBoardZoom = z;
+    } else {
+      render();
+    }
   };
+
   document.getElementById('btnZoomOut').onclick = () => setZoom((state.zoom || 1) - 0.15);
   document.getElementById('btnZoomIn').onclick = () => setZoom((state.zoom || 1) + 0.15);
   document.getElementById('zoomLabel').onclick = () => setZoom(1.0);
 
   const wrap = document.getElementById('boardWrap');
   if (wrap) {
+    let wheelZoomDelta = 0;
+    let wheelRaf = 0;
     wrap.addEventListener('wheel', e => {
       if (e.ctrlKey || e.metaKey) {
         e.preventDefault();
-        setZoom((state.zoom || 1) + (e.deltaY < 0 ? 0.12 : -0.12));
+        wheelZoomDelta += (e.deltaY < 0 ? 0.10 : -0.10);
+        if (!wheelRaf) {
+          wheelRaf = requestAnimationFrame(() => {
+            wheelRaf = 0;
+            const d = wheelZoomDelta;
+            wheelZoomDelta = 0;
+            if (Math.abs(d) > 0.001) setZoom((state.zoom || 1) + d);
+          });
+        }
       }
     }, { passive: false });
   }
@@ -98,15 +132,27 @@ if (btnPwr) {
     const k = e.key.toLowerCase();
 
     if (k === 'r') {
-      if (state.level === 2) {
-        const c = getActiveChiplet();
-        const b = c ? c.blocks.find(x => x.id === state.selectedBlockId) : null;
-        if (c && b && b.w !== b.h) {
-          const nw = b.h, nh = b.w;
-          if (b.x + nw <= c.w && b.y + nh <= c.h && !c.blocks.some(o => o.id !== b.id && rectsOverlap({ x: b.x, y: b.y, w: nw, h: nh }, o))) {
-            b.w = nw; b.h = nh; render();
-          }
+    if (state.level === 2) {
+      const c = getActiveChiplet();
+      const b = c ? c.blocks.find(x => x.id === state.selectedBlockId) : null;
+      if (c && b && (b.w !== b.h || Array.isArray(b.shape))) {
+        const oldW = b.w, oldH = b.h;
+        const oldShape = b.shape ? JSON.parse(JSON.stringify(b.shape)) : null;
+        b.w = oldH; b.h = oldW;
+        if (Array.isArray(b.shape)) {
+          b.shape = b.shape.map(pt => ({
+            x: roundMm(oldH - (pt.y + pt.h)),
+            y: roundMm(pt.x),
+            w: roundMm(pt.h),
+            h: roundMm(pt.w)
+          }));
         }
+        if (isBlockInsideChiplet(b, c) && !c.blocks.some(o => o.id !== b.id && blocksOverlapShape(b, o))) {
+          render();
+        } else {
+          b.w = oldW; b.h = oldH; b.shape = oldShape;
+        }
+      }
       } else if (state.level === 0 && (state.pcbTool === 'ram' || state.pcbTool === 'choke' || state.pcbTool === 'ssd' || state.pcbTool === 'wifi' || state.pcbTool === 'port')) {
         state.pcbRot = !state.pcbRot; render();
       } else if (state.level === -1) {
@@ -407,10 +453,12 @@ rawCpuPower += f * 24 * nBonus * armMult * (1 + (b.l2 || 1024) / 8192);
 const f = (state.boostEnabled ? b.boost : b.base) * totLim;
 rawCpuPower += f * 9.5 * nBonus * armMult;
 } else if (b.type === 'gpu') {
-const f = ((state.boostEnabled ? b.boost : b.base) / 1000) * totLim;
-rawGpuPower += f * 62 * ((b.w * b.h) / 6) * nBonus * (1 + (b.l2 || 4096) / 16384);
+  const bArea = typeof getBlockAreaMm2 === 'function' ? getBlockAreaMm2(b) : (b.w * b.h);
+  const f = ((state.boostEnabled ? b.boost : b.base) / 1000) * totLim;
+  rawGpuPower += f * 62 * (bArea / 6) * nBonus * (1 + (b.l2 || 4096) / 16384);
 } else if (b.type === 'npu') {
-rawNpuTops += (b.w * b.h) * 64 * nBonus * totLim;
+  const bArea = typeof getBlockAreaMm2 === 'function' ? getBlockAreaMm2(b) : (b.w * b.h);
+  rawNpuTops += bArea * 8 * nBonus * totLim;
 }
 });
 });
@@ -645,7 +693,7 @@ tipLine.style.cssText = 'font-size:11px;color:#94a3b8;margin-top:2px;';
 const mdBtn = el('button', '', '📋 Скопировать отчёт в Markdown');
 mdBtn.style.marginTop = '4px';
 mdBtn.onclick = () => {
-          const mdText = '### Отчёт ChipForge Lab v3.2\n' +
+          const mdText = '### Отчёт ChipForge Lab v4.1\n' +
             '- **Результат:** ' + banner.textContent.replace('✓ ', '') + '\n' +
             '- **Режим питания:** ' + pwrModeStr + '\n' +
             '- **Пик темп.:** CPU ' + peakCpuT + '°C | GPU ' + (temps.hasGpu ? (peakGpuT + '°C') : 'N/A') + ' | VRAM ' + peakVramT + '°C | VRM ' + peakVrmT + '°C\n' +
@@ -778,9 +826,8 @@ render();
           const usedMb = (performance.memory.usedJSHeapSize / 1048576).toFixed(1);
           memTxt = usedMb + ' МБ';
         } else {
-          // Оценка памяти состояния проекта, если API скрыто браузером
-          const kb = Math.round(JSON.stringify(state).length / 1024);
-          memTxt = '~' + (18 + +(kb / 1024).toFixed(2)) + ' МБ';
+         const sockCnt = state.sockets ? state.sockets.length : 1;
+         memTxt = '~' + (18.4 + sockCnt * 1.1).toFixed(1) + ' МБ';
         }
 
         if (overlayVisible) {
