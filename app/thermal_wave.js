@@ -172,9 +172,19 @@ add('die:' + c.id, 'die', { w: c.w / 5, h: c.h / 5 },
         x0 = Math.min(x0, q.x); y0 = Math.min(y0, q.y);
         x1 = Math.max(x1, q.x); y1 = Math.max(y1, q.y);
       });
-      const diaDrop = hp.dia === 10 ? 4.5 : hp.dia === 8 ? 6.5 : 9.0;
-      const pipeMidT = st && st.pipeHotTemp > AMBIENT() ? Math.max(AMBIENT() + 2, st.pipeHotTemp - diaDrop) : AMBIENT();
-      add('pipe:' + hp.id, 'pipe', hp, pipeMidT,
+let touchedBaseT = AMBIENT();
+TW.nodes.forEach(n => {
+  if ((n.kind === 'plate' || n.kind === 'vc' || n.kind === 'spr') && overlap(n.rect, { x: x0, y: y0, w: Math.max(1, x1 - x0), h: Math.max(1, y1 - y0) })) {
+    if (n.target > touchedBaseT) touchedBaseT = n.target;
+  }
+});
+const contactRatio = st ? Math.max(0.25, (st.plateFactorPct || 50) / 100) : 0.5;
+const thickFactor = Math.min(1.0, (hp.thickZ || 2.5) / (hp.dia || 8));
+const diaDrop = (hp.dia === 10 ? 4.0 : hp.dia === 8 ? 6.0 : 8.5) / (contactRatio * (0.65 + 0.35 * thickFactor));
+const pipeMidT = touchedBaseT > AMBIENT()
+  ? Math.max(AMBIENT() + 2, touchedBaseT - diaDrop)
+  : AMBIENT();
+add('pipe:' + hp.id, 'pipe', hp, pipeMidT,
         { x: x0, y: y0, w: Math.max(1, x1 - x0), h: Math.max(1, y1 - y0) }, p);
     });
 
@@ -298,14 +308,19 @@ add('die:' + c.id, 'die', { w: c.w / 5, h: c.h / 5 },
         if (kind === 'plate') cy += 12; // сдвигаем пятку чуть ниже центра кристалла
 
         // Если рядом уже есть плашка — сдвигаем вниз, чтобы никогда не двоились
-        while (placedBadges.some(b => Math.abs(b.x - cx) < 38 && Math.abs(b.y - cy) < 16)) {
-          cy += 16;
-        }
-        placedBadges.push({ x: cx, y: cy });
-
         const label = (kind === 'die' ? 'CPU/GPU ' : kind === 'plate' ? 'Пятка ' : '') + Math.round(n.T) + '°';
         c.font = 'bold 10px monospace';
         const tw = Math.ceil(c.measureText(label).width) + 10;
+
+        cy = Math.max(10, Math.min(logH - 10, cy));
+        let guard = 0;
+        while (placedBadges.some(b => Math.abs(b.x - cx) < 38 && Math.abs(b.y - cy) < 16) && guard < 12) {
+          cy = (cy + 16 <= logH - 10) ? (cy + 16) : Math.max(10, cy - 16);
+          guard++;
+        }
+        cx = Math.max(Math.round(tw / 2) + 2, Math.min(logW - Math.round(tw / 2) - 2, cx));
+        placedBadges.push({ x: cx, y: cy });
+
         const bx = cx - Math.round(tw / 2);
         const by = cy - 8;
 

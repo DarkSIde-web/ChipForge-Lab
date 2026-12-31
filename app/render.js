@@ -12,7 +12,7 @@ function heatCol(t, a) {
 
 function finishActivePipe() {
   if (state.activePipePts && state.activePipePts.length >= 2) {
-    state.coolPipes.push({ id: 'hp' + Date.now(), dia: state.pipeDia, pts: state.activePipePts.slice() });
+state.coolPipes.push({ id: 'hp' + Date.now(), dia: state.pipeDia, thickZ: Math.min(state.pipeDia || 8, state.pipeThickZ || 2.5), pts: state.activePipePts.slice() });
   }
   state.activePipePts = Array.of();
   render();
@@ -105,7 +105,7 @@ if (btnPwr) {
   }
 if (!window._draggingSlider) renderLeftPanel(sim);
 renderCenterBoard(sim);
-if (!window._draggingSlider) renderRightPanel(sim);
+renderRightPanel(sim);
 renderBottomBar(sim);
 
 if (!window._v31FirstTipShown) {
@@ -126,6 +126,7 @@ if (!window._v31FirstTipShown) {
 function renderFloatingDrawer(side, titleText, contentNodes, isCollapsed, isClosed, onToggleCollapse, onClose) {
   const id = side === 'left' ? 'v31LeftDrawer' : 'v31RightDrawer';
   let box = document.getElementById(id);
+  if (window._draggingSlider && box) return;
   if (!contentNodes || contentNodes.length === 0 || isClosed) {
     if (box) box.remove();
     return;
@@ -599,12 +600,15 @@ const addCoolTool = (key, title, sub) => {
       addSlider(gCfg, 'Высота меди (Y)', 4, 36, 1, state.plateH, v => { state.plateH = v; render(); });
       addSlider(gCfg, 'Толщина пятки Z (мм)', 1, 10, 0.5, state.plateZ || 2.5, v => { state.plateZ = v; render(); });
       addSelect(gCfg, 'Термоинтерфейс:', Object.entries(TIM_DEFS).map(x => ({ v: x.at(0), t: x.at(1).name })), state.plateTim, v => { state.plateTim = v; render(); });
-    } else if (state.coolTool === 'pipe') {
-      addSelect(gCfg, 'Диаметр трубки:', Array.of(
-        { v: 6,  t: '6 мм (1.2 кл. • до 35 Вт)' },
-        { v: 8,  t: '8 мм (1.6 кл. • до 55 Вт)' },
-        { v: 10, t: '10 мм (2.0 кл. • до 82 Вт)' }
-      ), state.pipeDia, v => { state.pipeDia = +v; render(); });
+} else if (state.coolTool === 'pipe') {
+  addSelect(gCfg, 'Диаметр трубки (кругл.):', Array.of(
+    { v: 6,  t: '6 мм (1.2 кл. • до 26 Вт)' },
+    { v: 8,  t: '8 мм (1.6 кл. • до 40 Вт)' },
+    { v: 10, t: '10 мм (2.0 кл. • до 58 Вт)' }
+  ), state.pipeDia, v => { state.pipeDia = +v; render(); });
+  addSlider(gCfg, 'Толщина профиля Z (мм)', 1.2, state.pipeDia || 8, 0.2, Math.min(state.pipeDia || 8, state.pipeThickZ || 2.5), v => {
+    state.pipeThickZ = v; render();
+  }, v => 'Сплющивание трубки под высоту корпуса (ноутбук: 2.0–3.0 мм, десктоп: полные ' + (state.pipeDia || 8) + ' мм)');
       if (state.activePipePts.length > 0) {
         const fin = el('button', 'primary', '✓ Завершить трубку (' + state.activePipePts.length + ' точ.)');
         fin.onclick = finishActivePipe;
@@ -655,8 +659,6 @@ addSlider(gCfg, 'Длина сопла улитки (кл.)', 0, 10, 1, state.fa
 }
 addSlider(gCfg, 'Размер кулера (X×Y)', 4, 22, 1, state.fanSize, v => { state.fanSize = v; render(); });
 addSlider(gCfg, 'Толщина кулера Z (мм)', 4, 30, 1, state.fanZ || 8, v => { state.fanZ = v; render(); });
-addSlider(gCfg, 'Обороты (%)', 30, 100, 5, state.fanRpm, v => { state.fanRpm = v; render(); },
-  v => 'Что если: ' + v + '% об. → поток ~' + Math.round((v / 65) * 100) + '%, шум ~' + Math.round(22 + Math.pow(v / 100, 1.75) * 26) + ' дБА');
 } else if (state.coolTool === 'spreader') {
 const rot = el('button', '', 'Повернуть пластину (R): ' + state.spreaderW + '×' + state.spreaderH);
 rot.onclick = () => { const t = state.spreaderW; state.spreaderW = state.spreaderH; state.spreaderH = t; render(); };
@@ -1279,7 +1281,7 @@ const handleWiringClick = (kind, id) => {
   state.sockets.forEach(s => {
     const sr = sim.socketResults.get(s.id);
     const box = el('div', 'chiplet-box' + (state.selectedSocketId === s.id ? ' selected' : ''));
-    box.style.cssText = 'left:' + (6 + s.x * step) + 'px;top:' + (6 + s.y * step) + 'px;width:' + (s.subW * step - 2) + 'px;height:' + (s.subH * step - 2) + 'px;z-index:4;';
+    box.style.cssText = 'left:' + (6 + s.x * step) + 'px;top:' + (6 + s.y * step) + 'px;width:' + (s.subW * step - 2) + 'px;height:' + (s.subH * step - 2) + 'px;z-index:7;';
 
     if (state.heatmapMode && sr) {
       box.style.background = 'rgba(15, 23, 42, 0.88)';
@@ -1868,16 +1870,44 @@ const radList = (state.coolRads || Array.of()).map(rad => {
 const fillRatio = (perf.radPipeFillPct.get(rad.id) || 0) / 100;
 let maxPipeT = 35;
 (state.coolSpreaders || Array.of()).forEach(sp => {
+  if (sp.pad === 'none') return;
   if (Math.min(rad.x + rad.w, sp.x + sp.w) >= Math.max(rad.x, sp.x) &&
       Math.min(rad.y + rad.h, sp.y + sp.h) >= Math.max(rad.y, sp.y)) {
-    const spHot = Math.max(sim.maxRamTemp || 35, sim.maxVrmTemp || 35, sim.maxPkgTemp || 35);
-    if (spHot > maxPipeT) maxPipeT = spHot;
+    let realSpT = 35;
+    state.sockets.forEach(s => {
+      const sr = sim.socketResults.get(s.id);
+      (s.chiplets || []).forEach(c => {
+        const cx = (s.x - ox) + (c.x / 5) + m, cy = (s.y - oy) + (c.y / 5) + m;
+        if (Math.min(cx + c.w / 5, sp.x + sp.w) > Math.max(cx, sp.x) && Math.min(cy + c.h / 5, sp.y + sp.h) > Math.max(cy, sp.y)) {
+          realSpT = Math.max(realSpT, sr?.chipletStats?.get(c.id)?.maxTemp || 35);
+        }
+      });
+    });
+    (sim.traceDetails || []).forEach(td => {
+      const rx = (td.x - ox) + m, ry = (td.y - oy) + m;
+      if (Math.min(rx + td.w, sp.x + sp.w) > Math.max(rx, sp.x) && Math.min(ry + td.h, sp.y + sp.h) > Math.max(ry, sp.y)) realSpT = Math.max(realSpT, td.rTemp || 35);
+    });
+    (sim.vrmDetails || []).forEach(vd => {
+      const vx = (vd.x - ox) + m, vy = (vd.y - oy) + m;
+      if (Math.min(vx + 2, sp.x + sp.w) > Math.max(vx, sp.x) && Math.min(vy + 2, sp.y + sp.h) > Math.max(vy, sp.y)) realSpT = Math.max(realSpT, vd.temp || 35);
+    });
+    if (realSpT > maxPipeT) maxPipeT = realSpT;
   }
 });
 (state.coolPlates || Array.of()).forEach(pl => {
   if (Math.min(rad.x + rad.w, pl.x + pl.w) >= Math.max(rad.x, pl.x) &&
       Math.min(rad.y + rad.h, pl.y + pl.h) >= Math.max(rad.y, pl.y)) {
-    if ((sim.maxPkgTemp || 35) > maxPipeT) maxPipeT = sim.maxPkgTemp;
+    let realPlT = 35;
+    state.sockets.forEach(s => {
+      const sr = sim.socketResults.get(s.id);
+      (s.chiplets || []).forEach(c => {
+        const cx = (s.x - ox) + (c.x / 5) + m, cy = (s.y - oy) + (c.y / 5) + m;
+        if (Math.min(cx + c.w / 5, pl.x + pl.w) > Math.max(cx, pl.x) && Math.min(cy + c.h / 5, pl.y + pl.h) > Math.max(cy, pl.y)) {
+          realPlT = Math.max(realPlT, sr?.chipletStats?.get(c.id)?.maxTemp || 35);
+        }
+      });
+    });
+    if (realPlT > maxPipeT) maxPipeT = realPlT;
   }
 });
 if (perf.hasVC && perf.vcRaster) {
@@ -2551,11 +2581,27 @@ function renderRightPanel(sim) {
     const cst = c && sim.chipletStats ? sim.chipletStats.get(c.id) : null;
     const b = c ? c.blocks.find(x => x.id === state.selectedBlockId) : null;
 
-  if (b && c) {
-    const def = getProp(BLOCK_DEFS, b.type) || BLOCK_DEFS.pcore;
-    const bAreaMm2 = typeof getBlockAreaMm2 === 'function' ? getBlockAreaMm2(b) : (b.w * b.h);
-    p.append(el('div', 'sec-title', 'Свойства: ' + def.name + ' (' + bAreaMm2 + ' мм²)'));
-    const g = el('div', 'group');
+if (b && c) {
+  const def = getProp(BLOCK_DEFS, b.type) || BLOCK_DEFS.pcore;
+  const bAreaMm2 = typeof getBlockAreaMm2 === 'function' ? getBlockAreaMm2(b) : (b.w * b.h);
+  p.append(el('div', 'sec-title', 'Свойства: ' + def.name + ' (' + bAreaMm2 + ' мм²)'));
+
+  const sActive = getActiveSocket();
+  const srActive = sActive ? sim.socketResults.get(sActive.id) : null;
+  const cstActive = srActive && srActive.chipletStats ? srActive.chipletStats.get(c.id) : null;
+  const brNow = cstActive && cstActive.blocks ? cstActive.blocks.get(b.id) : null;
+  if (brNow) {
+    const hwBox = el('div', 'group');
+    hwBox.style.cssText = 'background:#09111a;border-color:#0284c7;padding:6px 8px;';
+    const addHw = (k, v, cls) => { const r = el('div', 'row'); r.append(el('span', '', k), el('b', cls || '', v)); hwBox.append(r); };
+    if (brNow.freq) addHw('Частота (Clock):', brNow.freq + (b.type === 'gpu' ? ' МГц' : ' ГГц'), 'ok');
+    if (brNow.vid)  addHw('Напряжение (VID):', brNow.vid + ' В', 'ok');
+    addHw('Мощность (Power):', (brNow.p || 0) + ' Вт');
+    addHw('Температура:', (brNow.temp || 35) + ' °C', (brNow.temp || 35) >= 90 ? 'hot' : (brNow.temp || 35) >= 80 ? 'warn' : 'ok');
+    p.append(hwBox);
+  }
+
+  const g = el('div', 'group');
 
     // Точные координаты X / Y в мм (шаг 0.1 мм)
     addSlider(g, 'Позиция X (мм)', 0, Math.max(0, roundMm(c.w - b.w)), 0.1, b.x, v => {
@@ -2870,13 +2916,30 @@ addSelect(g, 'Техпроцесс (нм):', Object.entries(NODES).map(x => ({ v
     rLim.append(el('span', '', s.role === 'gpu' ? 'Ограничить TGP видеокарты:' : 'Ограничить PL процессора:'), chk);
     g.append(rLim);
 
-    if (s.sockLimitEnabled) {
-    addSlider(g, s.role === 'gpu' ? 'Теплопакет TGP (Вт)' : 'Теплопакет PL (Вт)', 15, 600, 5, s.sockPowerLimit, v => { s.sockPowerLimit = v; render(); },
+if (s.role !== 'gpu') {
+  addSelect(g, 'Режим простоя (Idle):', [
+    { v: 'background', t: 'Фоновая нагрузка ОС (~3.0 ГГц, 44°C)' },
+    { v: 'deep', t: 'Глубокий сон ядер (~0.8 ГГц, 36°C)' }
+  ], state.idleMode || 'background', v => { state.idleMode = v; render(); });
+}
+
+if (s.sockLimitEnabled) {
+  if (s.role === 'gpu') {
+    addSlider(g, 'Теплопакет TGP (Вт)', 15, 600, 5, s.sockPowerLimit, v => { s.sockPowerLimit = v; render(); },
       v => 'Что если: лимит ' + v + ' Вт → ~' + Math.round(v / 16) + ' Вт на фазу VRM');
-      if (sr && sr.isPowerLimited) {
-        g.append(el('small', 'warn', '⚡ Упор в лимит: -' + sr.throttlePct + '% частоты (было ' + sr.rawPwr + ' Вт)'));
-      }
-    }
+  } else {
+    addSlider(g, 'PL1 Длительный (Игры, Вт)', 15, 350, 5, s.pl1 || 55, v => { s.pl1 = v; s.sockPowerLimit = v; render(); });
+    addSlider(g, 'PL2 Турбо-буст (Рендер, Вт)', 25, 450, 5, s.pl2 || 105, v => { s.pl2 = v; render(); });
+    addSlider(g, 'cTDP Тихий / Idle (Вт)', 10, 120, 2, s.ctdp || 28, v => { s.ctdp = v; render(); });
+    g.append(el('small', 'muted', 'Профиль лимитов как у Intel i5-12500H (PL1 55 / PL2 105 / cTDP 28 Вт).'));
+  }
+  if (sr && sr.activeLimitLabel) {
+    g.append(el('small', 'ok', 'Активный лимит: ' + sr.activeLimitLabel + (sr.pUncore ? (' • Uncore / SA: ' + sr.pUncore + ' Вт') : '')));
+  }
+  if (sr && sr.isPowerLimited) {
+    g.append(el('small', 'warn', '⚡ Упор в лимит: -' + sr.throttlePct + '% частоты (было ' + sr.rawPwr + ' Вт)'));
+  }
+}
 
     const dupPcbBtn = el('button', '', '⧉ Копировать выбранное на плате (Ctrl + D)');
     dupPcbBtn.onclick = duplicateSelected;
@@ -3037,6 +3100,41 @@ addSelect(g, 'Техпроцесс (нм):', Object.entries(NODES).map(x => ({ v
         p.append(gBat);
       }
     }
+    p.append(el('div', 'sec-title', 'Бюджет платформы (Dynamic Boost)'));
+const gPlat = el('div', 'group');
+const rPChk = el('div', 'row');
+const chkPlat = el('input');
+chkPlat.type = 'checkbox';
+chkPlat.checked = !!state.platformLimitEnabled;
+chkPlat.onchange = () => { state.platformLimitEnabled = chkPlat.checked; render(); };
+rPChk.append(el('span', '', 'Общий лимит CPU + GPU:'), chkPlat);
+gPlat.append(rPChk);
+
+if (state.platformLimitEnabled) {
+  addSlider(gPlat, 'Общий теплопакет платы (Вт)', 45, 500, 5, state.platformPowerLimit || 150, v => {
+    state.platformPowerLimit = v; render();
+  });
+  const biasVal = state.platformGpuBias !== undefined ? state.platformGpuBias : 50;
+  addSlider(gPlat, 'Баланс: CPU ◀━━▶ GPU (%)', 15, 85, 5, biasVal, v => {
+    state.platformGpuBias = v; render();
+  }, v => 'Распределение бюджета: CPU ' + (100 - v) + '% / GPU ' + v + '%');
+
+  const rBiasLbl = el('div', 'row');
+  rBiasLbl.style.fontSize = '11px';
+  rBiasLbl.append(
+    el('span', biasVal < 45 ? 'ok' : 'muted', '◀ CPU: ' + (100 - biasVal) + '%'),
+    el('span', biasVal > 55 ? 'ok' : 'muted', 'GPU: ' + biasVal + '% ▶')
+  );
+  gPlat.append(rBiasLbl);
+
+  if (sim.platformSplitTxt) {
+    gPlat.append(el('small', 'warn', '⚡ Активное деление: ' + sim.platformSplitTxt));
+  }
+} else {
+  gPlat.append(el('small', 'muted', 'Включите, чтобы задать общий лимит Вт ноутбука и перетягивать мощность между CPU и GPU.'));
+}
+p.append(gPlat);
+
     p.append(el('div', 'sec-title', 'Сводка платы и шины памяти'));
     const gM = el('div', 'group');
     const addR = (k, v, cls) => { const r = el('div', 'row'); r.append(el('span', '', k), el('b', cls || '', v)); gM.append(r); };
@@ -3105,24 +3203,53 @@ addSelect(g, 'Техпроцесс (нм):', Object.entries(NODES).map(x => ({ v
           gR.append(delR);
           p.append(gR);
         }
-      } else if (kind === 'fan') {
-        const fan = (state.coolFans || []).find(x => x.id === id);
-        if (fan) {
-          p.append(el('div', 'sec-title', 'Инспектор кулера'));
-          const gF = el('div', 'group');
-          addSlider(gF, 'Обороты кулера (%)', 30, 100, 5, fan.rpmPct || 75, v => { fan.rpmPct = v; render(); });
-          addSlider(gF, 'Толщина Z (мм)', 4, 30, 1, fan.z || 8, v => { fan.z = v; render(); });
-          const delF = el('button', 'danger', 'Удалить кулер');
-          delF.onclick = () => { state.coolFans = state.coolFans.filter(x => x.id !== id); state.selectedCoolItem = null; render(); };
-          gF.append(delF);
-          p.append(gF);
-        }
-      } else if (kind === 'pipe') {
-        const hp = (state.coolPipes || []).find(x => x.id === id);
-        if (hp) {
-          p.append(el('div', 'sec-title', 'Инспектор тепловой трубки'));
-          const gHp = el('div', 'group');
-          addSelect(gHp, 'Диаметр трубки:', [{ v: 6, t: '6 мм' }, { v: 8, t: '8 мм' }, { v: 10, t: '10 мм' }], hp.dia || 8, v => { hp.dia = +v; render(); });
+} else if (kind === 'fan') {
+  const fan = (state.coolFans || []).find(x => x.id === id);
+  if (fan) {
+    p.append(el('div', 'sec-title', 'Инспектор кулера'));
+    const gF = el('div', 'group');
+
+    const rCurve = el('div', 'row');
+    const chkC = el('input');
+    chkC.type = 'checkbox';
+    chkC.checked = !!state.fanCurveEnabled;
+    chkC.onchange = () => { state.fanCurveEnabled = chkC.checked; render(); };
+    rCurve.append(el('span', '', 'Авто-кривая по температуре:'), chkC);
+    gF.append(rCurve);
+
+    if (state.fanCurveEnabled) {
+      addSlider(gF, 'Старт разгона (°C)', 35, 65, 5, state.fanCurveMinT || 45, v => { state.fanCurveMinT = v; render(); });
+      addSlider(gF, 'Мин. обороты (%)', 20, 60, 5, state.fanCurveMinPct || 30, v => { state.fanCurveMinPct = v; render(); });
+      addSlider(gF, 'Пик разгона (°C)', 65, 95, 5, state.fanCurveMaxT || 85, v => { state.fanCurveMaxT = v; render(); });
+      addSlider(gF, 'Макс. обороты (%)', 60, 100, 5, state.fanCurveMaxPct || 100, v => { state.fanCurveMaxPct = v; render(); });
+    } else {
+      addSlider(gF, 'Фикс. обороты кулера (%)', 30, 100, 5, fan.rpmPct || 75, v => {
+        fan.rpmPct = v;
+        fan.liveRpmPct = v;
+        render();
+      });
+    }
+
+    addSlider(gF, 'Толщина Z (мм)', 4, 30, 1, fan.z || 8, v => { fan.z = v; render(); });
+    const delF = el('button', 'danger', 'Удалить кулер');
+    delF.onclick = () => { state.coolFans = state.coolFans.filter(x => x.id !== id); state.selectedCoolItem = null; render(); };
+    gF.append(delF);
+    p.append(gF);
+  }
+} else if (kind === 'pipe') {
+  const hp = (state.coolPipes || []).find(x => x.id === id);
+  if (hp) {
+    p.append(el('div', 'sec-title', 'Инспектор тепловой трубки'));
+    const gHp = el('div', 'group');
+    addSelect(gHp, 'Диаметр трубки:', [{ v: 6, t: '6 мм (до 26 Вт)' }, { v: 8, t: '8 мм (до 40 Вт)' }, { v: 10, t: '10 мм (до 58 Вт)' }], hp.dia || 8, v => {
+      hp.dia = +v;
+      if ((hp.thickZ || 2.5) > hp.dia) hp.thickZ = hp.dia;
+      render();
+    });
+    addSlider(gHp, 'Толщина профиля Z (мм)', 1.2, hp.dia || 8, 0.2, Math.min(hp.dia || 8, hp.thickZ || 2.5), v => {
+      hp.thickZ = v; render();
+    });
+
           const delHp = el('button', 'danger', 'Удалить трубку');
           delHp.onclick = () => { state.coolPipes = state.coolPipes.filter(x => x.id !== id); state.selectedCoolItem = null; render(); };
           gHp.append(delHp);
@@ -3211,15 +3338,16 @@ addSelect(g, 'Техпроцесс (нм):', Object.entries(NODES).map(x => ({ v
       };
 
     const btnService = el('button', 'primary', '🔧 Обслужить СО (Чистка + Свежий PTM7950)');
-    btnService.onclick = () => {
-      state.wearCycles = 0;
-      state.dustPct = 0;
-      state.plateTim = 'ptm7950';
-      (state.coolPlates || []).forEach(pl => { pl.tim = 'ptm7950'; });
-      if (typeof showToast === 'function') showToast('✓ СО очищена от пыли, нанесён свежий PTM7950!');
-    render();
-    };
-
+btnService.textContent = '🔧 Обслужить СО (Чистка + Свежий PTM7950 / VC)';
+btnService.onclick = () => {
+  state.wearCycles = 0;
+  state.dustPct = 0;
+  state.vcDryOutLocked = false;
+  state.plateTim = 'ptm7950';
+  (state.coolPlates || []).forEach(pl => { pl.tim = 'ptm7950'; });
+  if (typeof showToast === 'function') showToast('✓ СО очищена, нанесён свежий PTM7950, фитиль VC восстановлен!');
+  render();
+};
 
       const btn2022 = el('button', '', '📦 Пресет: Ноутбук из 2022-го');
       btn2022.onclick = () => {

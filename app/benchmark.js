@@ -95,7 +95,7 @@ if (btnPwr) {
     if (typeof undoState === 'function') undoState();
     return;
   }
-  if (!editing && (e.ctrlKey || e.metaKey) && (e.code === 'KeyX' || e.code === 'KeyY' || (e.shiftKey && e.code === 'KeyZ'))) {
+  if (!editing && (e.ctrlKey || e.metaKey) && (e.code === 'KeyY' || (e.shiftKey && e.code === 'KeyZ'))) {
     e.preventDefault();
     if (typeof redoState === 'function') redoState();
     return;
@@ -512,24 +512,25 @@ sceneName = 'Меню / Открытый мир';
 cpuDemand = 0.65; gpuDemand = 0.72;
 banner.style.color = '#34d399';
 } else if (prog <= 0.75) {
-state.workload = 'gaming';
-sceneName = 'Взрывы и частицы (GPU Пик)';
-cpuDemand = 0.78; gpuDemand = 1.05;
-banner.style.color = '#c084fc';
+  state.workload = 'gaming';
+  sceneName = 'Взрывы и частицы (GPU Пик)';
+  cpuDemand = 0.78; gpuDemand = 0.98;
+  banner.style.color = '#c084fc';
 } else {
-state.workload = 'allcore';
-sceneName = 'Финальный босс (CPU+GPU Стресс)';
-cpuDemand = 1.0; gpuDemand = 1.05;
-banner.style.color = '#f87171';
+  state.workload = 'allcore';
+  sceneName = 'Финальный босс (CPU+GPU Стресс)';
+  cpuDemand = 0.98; gpuDemand = 0.98;
+  banner.style.color = '#f87171';
 }
 banner.textContent = 'ИГРОВАЯ СЕССИЯ (' + Math.round(prog * 100) + '%): ' + sceneName;
 }
-state.lastMaxTemp = Math.round(Math.max(curCpuT, curGpuT));
-const sim = simulate();
+const benchCurMaxT = Math.round(Math.max(curCpuT, curGpuT));
+state.lastMaxTemp = benchCurMaxT;
+const sim = simulate(benchCurMaxT);
 const temps = getSeparateTemps(sim);
 const targetCpu = Math.min(115, 36 + (temps.cpuT - 36) * cpuDemand);
 const targetGpu = temps.hasGpu ? Math.min(115, 36 + (temps.gpuT - 36) * gpuDemand) : 36;
-const heatSoak = durSec > 15 ? (prog * (durSec === 60 ? 5.5 : 2.8)) : 0;
+const heatSoak = durSec > 15 ? (prog * (durSec === 60 ? 3.2 : 1.5)) : 0;
 curCpuT += ((targetCpu + heatSoak) - curCpuT) * thermalInertia + (Math.random() * 0.9 - 0.45);
 curGpuT += ((targetGpu + heatSoak) - curGpuT) * thermalInertia + (Math.random() * 0.9 - 0.45);
 const rCpuT = Math.round(curCpuT), rGpuT = Math.round(curGpuT);
@@ -693,7 +694,7 @@ tipLine.style.cssText = 'font-size:11px;color:#94a3b8;margin-top:2px;';
 const mdBtn = el('button', '', '📋 Скопировать отчёт в Markdown');
 mdBtn.style.marginTop = '4px';
 mdBtn.onclick = () => {
-          const mdText = '### Отчёт ChipForge Lab v4.1\n' +
+          const mdText = '### Отчёт ChipForge Lab v4.2\n' +
             '- **Результат:** ' + banner.textContent.replace('✓ ', '') + '\n' +
             '- **Режим питания:** ' + pwrModeStr + '\n' +
             '- **Пик темп.:** CPU ' + peakCpuT + '°C | GPU ' + (temps.hasGpu ? (peakGpuT + '°C') : 'N/A') + ' | VRAM ' + peakVramT + '°C | VRM ' + peakVrmT + '°C\n' +
@@ -714,6 +715,7 @@ render();
 })();
   /* === ОВЕРЛЕЙ ПРОИЗВОДИТЕЛЬНОСТИ ДВИЖКА (F2 + ШЕСТЕРЁНКА ЛИМИТА FPS) === */
   (function initPerfOverlay() {
+    if (document.getElementById('perfHudOverlay')) return;
     state.fpsCap = state.fpsCap || 0; // 0 = Без лимита, 30, 60, 120
     let overlayVisible = false;
     let settingsOpen = false;
@@ -826,10 +828,8 @@ render();
           const usedMb = (performance.memory.usedJSHeapSize / 1048576).toFixed(1);
           memTxt = usedMb + ' МБ';
         } else {
-         const sockCnt = state.sockets ? state.sockets.length : 1;
-         memTxt = '~' + (18.4 + sockCnt * 1.1).toFixed(1) + ' МБ';
+          memTxt = 'н/д';
         }
-
         if (overlayVisible) {
           sFps.innerHTML = 'FPS: <b style="color:#34d399">' + shownFps + (cap > 0 ? '/' + cap : '') + '</b>';
           sPhys.innerHTML = 'Физика: <b style="color:#fbbf24">' + pMs + ' мс</b>';
@@ -956,7 +956,7 @@ render();
     }
 
     applyUiTheme(curTheme);
-
+  if (document.getElementById('btnMainSettings')) return;
     const topBar = document.querySelector('.topbar') || document.querySelector('header') || document.body;
     const gearMainBtn = document.createElement('button');
     gearMainBtn.id = 'btnMainSettings';
@@ -972,7 +972,7 @@ render();
 
     const redoBtn = document.createElement('button');
     redoBtn.textContent = '↷';
-    redoBtn.title = 'Повторить действие (Ctrl + X)';
+    redoBtn.title = 'Повторить действие (Ctrl + Y / Ctrl + Shift + Z)';
     redoBtn.style.cssText = 'margin-left:4px;padding:4px 8px;border-radius:6px;cursor:pointer;font-size:13px;font-weight:700;';
     redoBtn.onclick = () => { if (typeof redoState === 'function') redoState(); };
 
@@ -1024,7 +1024,7 @@ render();
         ['Tab (на Уровне 0)', 'Быстрое переключение: Редактор формы платы ↔ Расстановка деталей'],
         ['R', 'Поворот выбранного блока, слота M.2 (0/90/180/270°), планки или сопла кулера'],
         ['Ctrl + D', 'Дублировать выбранный блок, чиплет, модуль памяти или элемент СО'],
-        ['Ctrl + Z / Ctrl + X', 'Отменить действие (Undo) и вернуть шаг вперёд (Redo)'],
+        ['Ctrl + Z / Ctrl + Y', 'Отменить действие (Undo) и вернуть шаг вперёд (Redo)'],
         ['[ / ] / Esc', 'Свернуть/развернуть левую и правую шторки параметров или закрыть их'],
         ['Ctrl + Колёсико мыши', 'Плавное масштабирование (Зум) от центра рабочей доски на любом уровне'],
         ['Shift + Колёсико мыши', 'Горизонтальная прокрутка (влево / вправо) большой платы или кристалла'],

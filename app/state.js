@@ -113,7 +113,7 @@ const BATTERY_DEFS = {
   bat_99: { name: 'АКБ 99 Вт·ч (Флагман • до 125 Вт)', wh: 99, maxW: 125 }
 };
 
-const PIPE_CAP = { 6: 35, 8: 55, 10: 82 };
+const PIPE_CAP = { 6: 26, 8: 40, 10: 58 };
 const PIPE_CELL_W = { 6: 1.2, 8: 1.6, 10: 2.0 };
 const TERM_TOOLTIPS = {
   drmos:   'DrMOS — интегральный силовой каскад VRM (драйвер + верхний/нижний ключи) с высоким КПД (~94%).',
@@ -137,8 +137,14 @@ const TERM_TOOLTIPS = {
 /* === НАЧАЛЬНОЕ СОСТОЯНИЕ СИМУЛЯТОРА === */
 
 const state = {
+  pipeDia: 8,
+  pipeThickZ: 2.5,
   level: 1, // -1: СО, 0: Плата PCB, 1: Подложка сокета, 2: Внутри чиплета
   workload: 'gaming',
+  idleMode: 'background',
+  platformLimitEnabled: false,
+  platformPowerLimit: 150,
+  platformGpuBias: 50,
   boostEnabled: true,
   heatmapMode: false,
   zoom: 1.0,
@@ -513,7 +519,11 @@ if (preset === 'notch') {
 function migrateProjectToV4(st) {
   if (!st || !Array.isArray(st.sockets)) return;
   const isLegacy = !st.dieFormatVersion || st.dieFormatVersion < 4;
+  if (!st.idleMode) st.idleMode = 'background';
   st.sockets.forEach(s => {
+    if (s.pl1 === undefined) s.pl1 = s.sockPowerLimit || 55;
+    if (s.pl2 === undefined) s.pl2 = s.role === 'gpu' ? (s.sockPowerLimit || 105) : 105;
+    if (s.ctdp === undefined) s.ctdp = s.role === 'gpu' ? 35 : 28;
     (s.chiplets || []).forEach(c => {
       c.w = roundMm(c.w || 4);
       c.h = roundMm(c.h || 4);
@@ -523,6 +533,9 @@ function migrateProjectToV4(st) {
         b.w = roundMm(b.w || 1);
         b.h = roundMm(b.h || 1);
         if (!Array.isArray(b.ports)) b.ports = [];
+  if (st.platformLimitEnabled === undefined) st.platformLimitEnabled = false;
+  if (st.platformPowerLimit === undefined) st.platformPowerLimit = 150;
+  if (st.platformGpuBias === undefined) st.platformGpuBias = 50;
       });
     });
   });
@@ -552,9 +565,9 @@ hbmOnPcb.forEach((hm, idx) => {
   }
 
   st.dieFormatVersion = 4;
-  if (isLegacy && typeof showToast === 'function') {
-    setTimeout(() => showToast('ℹ Проект старой версии (v3.x) адаптирован под миллиметровую сетку v4.0'), 250);
-  }
+if (isLegacy && typeof showToast === 'function') {
+  setTimeout(() => showToast('⚠ Файл сделан в старой версии (v3.x) — расчёты размеров и температур могут отличаться от v4.1'), 250);
+}
 }
 
 function getActiveSocket() {
@@ -614,17 +627,21 @@ function addSlider(parent, label, min, max, step, val, onChange, tipFn) {
       });
     }
   };
-  inp.onchange = () => {
+  const commitSlider = () => {
     if (rafSlider) { cancelAnimationFrame(rafSlider); rafSlider = 0; }
     if (pendingVal !== null) {
       onChange(pendingVal);
       pendingVal = null;
     }
-    window._draggingSlider = false;
-    window._skipHistoryCapture = false;
-    if (typeof render === 'function') render();
+    if (window._draggingSlider) {
+      window._draggingSlider = false;
+      window._skipHistoryCapture = false;
+      if (typeof render === 'function') render();
+    }
   };
-
+  inp.onchange = commitSlider;
+  inp.onpointerup = commitSlider;
+  inp.onpointercancel = commitSlider;
   wrap.append(lbl, inp);
   parent.append(wrap);
 }
@@ -982,6 +999,14 @@ function loadPreset(key) {
         { id: 'v8', x: 51, y: 23, vtype: 'drmos' }, { id: 'v9', x: 54, y: 23, vtype: 'drmos' },
         { id: 'v10', x: 58, y: 22, vtype: 'memvrm' }
       ],
+      dimSlots: [
+  { id: 'ds1', x: 24, y: 12, form: 'sodimm', rot: 90, channel: 'A' },
+  { id: 'ds2', x: 24, y: 16, form: 'sodimm', rot: 90, channel: 'B' }
+],
+m2Slots: [
+  { id: 'm2s1', x: 6, y: 22, form: 'm2_2280', rot: 0, lanes: 4 }
+],
+
       chokes: [
         { id: 'ch1', x: 23, y: 7, w: 2, h: 1 }, { id: 'ch2', x: 26, y: 7, w: 2, h: 1 },
         { id: 'ch3', x: 29, y: 7, w: 2, h: 1 }, { id: 'ch4', x: 32, y: 7, w: 2, h: 1 },
@@ -1061,7 +1086,7 @@ function loadPreset(key) {
       sysRamType: 'ddr5', vramType: 'gddr7',
       sockets: Array.of({
         id: 's_fe', name: 'GB202-FE', role: 'gpu', x: 14, y: 6, subW: 12, subH: 12,
-        interconnect: 'mono', sockLimitEnabled: true, sockPowerLimit: 240,
+        interconnect: 'mono',sockLimitEnabled: true, sockPowerLimit: 55,pl1: 55, pl2: 105, ctdp: 28,
         chiplets: Array.of({
           id: 'c_fe', name: 'GPU-Main', x: 1, y: 1, w: 10, h: 10, node: 3, arch: 'x86',
           plEnabled: false, powerLimit: 240,
@@ -1370,9 +1395,6 @@ let _isRestoringHistory = false;
 
 function captureHistorySnapshot() {
   if (window._skipHistoryCapture) return;
-  const now = Date.now();
-  if (window._lastSnapTs && (now - window._lastSnapTs) < 350) return;
-  window._lastSnapTs = now;
   if (_isRestoringHistory) return;
   try {
   const clean = Object.assign({}, state);

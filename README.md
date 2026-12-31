@@ -2,7 +2,7 @@
 
 ![ChipForge Lab Icon](./icon.png)
 
-# ChipForge Lab v4.1
+# ChipForge Lab v4.2
 
 **4-уровневый инженерный симулятор процессоров, материнских плат, систем охлаждения и ИИ-бенчмарк**
 
@@ -21,7 +21,7 @@
 
 | Динамика нагрева: «Тепловая волна» | Уровень 2 (Кристалл) и ИИ/Игровой Бенчмарк |
 | :---: | :---: |
-| ![Тепловая волна FLIR](./screenshots/thermal_wave.png) | ![Уровень 2 и Бенчмарк](./screenshots/benchmark_die.png) |
+| ![Тепловая волна FLIR](./screenshots/thermal_wave.png) | ![Уровень 2 и Бенчмарк](./screenshots/benchmark.png) |
 
 
 ### Четыре уровня проектирования
